@@ -44,7 +44,7 @@ There is no auto-update in v1. Never reuse a tag. A tag is not a release until t
 
 - `crates/ai-core` is the provider registry and adapters.
 - `crates/mcp-kit` is the MCP stdio kit.
-- `apps/aurea-studio` is the CLI and, later, the desktop entry point.
+- `apps/aurea-studio` is the CLI and desktop entry point.
 - Keep business logic out of the UI and out of the CLI; both call the same core services.
 
 ## Fast iteration
@@ -53,7 +53,7 @@ There is no Blaze integration in this workspace. Use `cargo check` and the focus
 
 ## GUI QA
 
-For the GPUI desktop, use the `computer-use-linux` MCP on Linux instead of screenshots or blind clicks.
+For the egui desktop, use the `computer-use-linux` MCP on Linux instead of screenshots or blind clicks.
 
 Workflow:
 
