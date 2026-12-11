@@ -99,6 +99,12 @@ fn summary(
 pub fn install_voice(workspace: &Workspace, source: &Path) -> Result<VoiceInfo, CoreError> {
     std::fs::create_dir_all(workspace.voices_dir())?;
     let info = aurea_tts::install_voice(source, &workspace.voices_dir())?;
+    record_voice(workspace, &info)?;
+    Ok(info)
+}
+
+/// Caches an already-downloaded voice in the store.
+pub fn record_voice(workspace: &Workspace, info: &VoiceInfo) -> Result<(), CoreError> {
     let mut store = workspace.open_store()?;
     store.upsert_voice(&Voice {
         id: info.id.clone(),
@@ -109,7 +115,7 @@ pub fn install_voice(workspace: &Workspace, source: &Path) -> Result<VoiceInfo, 
         sample_rate: info.sample_rate,
         installed_at: now_rfc3339(),
     })?;
-    Ok(info)
+    Ok(())
 }
 
 /// Lists installed voices from the workspace voices folder.

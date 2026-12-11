@@ -55,6 +55,11 @@ impl Workspace {
         self.root.join("temp")
     }
 
+    /// Directory for app-managed runtimes such as Piper.
+    pub fn bin_dir(&self) -> PathBuf {
+        self.root.join("bin")
+    }
+
     pub fn db_path(&self) -> PathBuf {
         self.root.join("library.db")
     }

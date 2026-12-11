@@ -29,6 +29,7 @@ pub fn run(
         voices_dir: workspace.voices_dir(),
         output_dir: workspace.output_dir(),
         temp_dir: workspace.temp_dir(),
+        bin_dir: workspace.bin_dir(),
     };
     let request = ConvertRequest {
         book_id: Id::from(book_id),

@@ -1,0 +1,20 @@
+[package]
+name = "aurea-voices"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+aurea-core = { version = "0.1.0", path = "../aurea-core" }
+aurea-tts = { version = "0.1.0", path = "../aurea-tts" }
+flate2 = "1.1.11"
+md-5 = "0.11.0"
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+tar = "0.4.46"
+ureq = "3.6.0"
+
+[dev-dependencies]
+tempfile = "3.27.0"

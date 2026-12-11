@@ -104,6 +104,7 @@ fn run_conversion(
         voices_dir: workspace.voices_dir(),
         output_dir: workspace.output_dir(),
         temp_dir: workspace.temp_dir(),
+        bin_dir: workspace.bin_dir(),
     };
     let request = ConvertRequest {
         book_id: book_id.clone(),

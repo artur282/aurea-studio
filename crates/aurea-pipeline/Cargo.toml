@@ -12,4 +12,5 @@ aurea-core = { path = "../aurea-core" }
 aurea-import = { path = "../aurea-import" }
 aurea-store = { path = "../aurea-store" }
 aurea-tts = { path = "../aurea-tts" }
+aurea-voices = { path = "../aurea-voices" }
 serde_json.workspace = true

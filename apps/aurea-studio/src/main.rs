@@ -43,10 +43,15 @@ enum Command {
         #[command(subcommand)]
         command: LibraryCommand,
     },
-    /// List or install Piper voices.
+    /// List, download or install Piper voices.
     Voices {
         #[command(subcommand)]
         command: VoicesCommand,
+    },
+    /// Manage the app-managed Piper runtime.
+    Piper {
+        #[command(subcommand)]
+        command: PiperCommand,
     },
     /// Convert a book with a Piper voice.
     Convert {
@@ -141,6 +146,45 @@ enum VoicesCommand {
     /// Install a local voice folder (ONNX model plus JSON config).
     Install {
         path: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Browse the downloadable voice catalog.
+    Catalog {
+        /// Re-download the catalog index.
+        #[arg(long)]
+        refresh: bool,
+        /// Filter by language code or family, for example es or es_ES.
+        #[arg(long)]
+        language: Option<String>,
+        /// Filter by id, language or quality.
+        #[arg(long)]
+        search: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Download a voice from the catalog into the workspace.
+    Download {
+        id: String,
+        /// Re-download the catalog index first.
+        #[arg(long)]
+        refresh: bool,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum PiperCommand {
+    /// Download and install the app-managed Piper runtime.
+    Install {
+        #[arg(long)]
+        force: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show whether a Piper runtime is available.
+    Status {
         #[arg(long)]
         json: bool,
     },
@@ -267,6 +311,35 @@ async fn run(cli: Cli) -> Result<(), CliError> {
                 commands::voices::install(&workspace, &path, json)?;
                 Ok(())
             }
+            VoicesCommand::Catalog {
+                refresh,
+                language,
+                search,
+                json,
+            } => {
+                commands::voices::catalog(
+                    &workspace,
+                    refresh,
+                    language.as_deref(),
+                    search.as_deref(),
+                    json,
+                )?;
+                Ok(())
+            }
+            VoicesCommand::Download { id, refresh, json } => {
+                commands::voices::download(&workspace, &id, refresh, json)?;
+                Ok(())
+            }
+        },
+        Command::Piper { command } => match command {
+            PiperCommand::Install { force, json } => {
+                commands::voices::piper_install(&workspace, force, json)?;
+                Ok(())
+            }
+            PiperCommand::Status { json } => {
+                commands::voices::piper_status(&workspace, json)?;
+                Ok(())
+            }
         },
         Command::Convert {
             book_id,
@@ -301,6 +374,7 @@ async fn run(cli: Cli) -> Result<(), CliError> {
                 voices_dir: workspace.voices_dir(),
                 output_dir: workspace.output_dir(),
                 temp_dir: workspace.temp_dir(),
+                bin_dir: workspace.bin_dir(),
             };
             aurea_mcp::serve(&config, allow_write)?;
             Ok(())

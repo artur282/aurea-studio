@@ -43,6 +43,7 @@ fn fixture() -> (tempfile::TempDir, ServerConfig) {
         voices_dir,
         output_dir: directory.path().join("output"),
         temp_dir: directory.path().join("temp"),
+        bin_dir: directory.path().join("bin"),
     };
     (directory, config)
 }

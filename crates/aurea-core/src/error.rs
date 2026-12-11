@@ -27,6 +27,8 @@ pub enum CoreError {
     Import(String),
     #[error("io error: {0}")]
     Io(String),
+    #[error("network error: {0}")]
+    Network(String),
     #[error("cancelled")]
     Cancelled,
 }
@@ -34,7 +36,7 @@ pub enum CoreError {
 impl CoreError {
     pub fn exit_code(&self) -> u8 {
         match self {
-            Self::MissingDependency(_) => 5,
+            Self::MissingDependency(_) | Self::Network(_) => 5,
             Self::Storage(_) | Self::Audio(_) | Self::Io(_) => 4,
             Self::InvalidInput(_)
             | Self::UnsupportedFormat(_)

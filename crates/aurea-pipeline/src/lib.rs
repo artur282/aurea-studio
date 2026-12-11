@@ -8,7 +8,9 @@
 pub mod services;
 pub mod workspace;
 
-pub use services::{import_book, install_voice, list_voices, ImportStatus, ImportSummary};
+pub use services::{
+    import_book, install_voice, list_voices, record_voice, ImportStatus, ImportSummary,
+};
 pub use workspace::Workspace;
 
 use std::path::{Path, PathBuf};
@@ -31,6 +33,8 @@ pub struct PipelinePaths {
     pub voices_dir: PathBuf,
     pub output_dir: PathBuf,
     pub temp_dir: PathBuf,
+    /// Directory where the app installs managed runtimes such as Piper.
+    pub bin_dir: PathBuf,
 }
 
 /// One conversion request.
@@ -101,7 +105,7 @@ pub fn convert(
     };
     let voice = resolve_voice(&voices, requested, &paths.voices_dir)?;
 
-    let piper_binary = aurea_tts::find_binary("piper")?;
+    let piper_binary = aurea_voices::resolve_piper(&paths.bin_dir)?;
     let ffmpeg_binary = aurea_tts::find_binary("ffmpeg")?;
     let piper_voice = PiperVoice::open(&voice.path)?;
     let sample_rate = piper_voice.sample_rate()?;

@@ -11,6 +11,7 @@ description = "Desktop workshop UI for Aurea Studio"
 aurea-core = { path = "../aurea-core" }
 aurea-pipeline = { path = "../aurea-pipeline" }
 aurea-tts = { path = "../aurea-tts" }
+aurea-voices = { path = "../aurea-voices" }
 eframe = "0.38"
 
 [dev-dependencies]

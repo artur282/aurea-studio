@@ -20,6 +20,7 @@ pub struct ServerConfig {
     pub voices_dir: PathBuf,
     pub output_dir: PathBuf,
     pub temp_dir: PathBuf,
+    pub bin_dir: PathBuf,
 }
 
 impl ServerConfig {
@@ -28,6 +29,7 @@ impl ServerConfig {
             voices_dir: self.voices_dir.clone(),
             output_dir: self.output_dir.clone(),
             temp_dir: self.temp_dir.clone(),
+            bin_dir: self.bin_dir.clone(),
         }
     }
 }
