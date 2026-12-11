@@ -54,6 +54,25 @@ impl ProviderRegistry {
         ids
     }
 
+    /// True when the keyring or an environment variable already holds a key.
+    pub fn has_key(&self, id: &str) -> bool {
+        self.provider_config(id)
+            .ok()
+            .and_then(|config| self.resolve_key(&config))
+            .is_some()
+    }
+
+    /// Stores an API key in the OS keyring through the configured store.
+    pub fn set_key(&self, id: &str, value: &str) -> Result<(), AiError> {
+        self.provider_config(id)?;
+        self.store.set(id, value)
+    }
+
+    pub fn delete_key(&self, id: &str) -> Result<(), AiError> {
+        self.provider_config(id)?;
+        self.store.delete(id)
+    }
+
     pub fn provider_config(&self, id: &str) -> Result<ProviderConfig, AiError> {
         self.configs
             .get(id)

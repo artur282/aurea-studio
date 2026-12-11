@@ -113,6 +113,59 @@ impl SecretStore for ChainStore {
     }
 }
 
+/// OS keyring backend. On Linux this uses the kernel keyutils store, which
+/// keeps secrets out of the process environment and off the filesystem.
+pub struct KeyringStore {
+    service: String,
+}
+
+impl KeyringStore {
+    pub fn new(service: impl Into<String>) -> Self {
+        Self {
+            service: service.into(),
+        }
+    }
+
+    fn entry(&self, key: &str) -> Result<keyring::Entry, AiError> {
+        keyring::Entry::new(&self.service, key)
+            .map_err(|error| AiError::Config(format!("cannot open the OS keyring: {error}")))
+    }
+}
+
+impl Default for KeyringStore {
+    fn default() -> Self {
+        Self::new("aurea-studio")
+    }
+}
+
+impl SecretStore for KeyringStore {
+    fn get(&self, key: &str) -> Option<String> {
+        self.entry(key)
+            .ok()?
+            .get_password()
+            .ok()
+            .filter(|value| !value.is_empty())
+    }
+
+    fn set(&self, key: &str, value: &str) -> Result<(), AiError> {
+        self.entry(key)?
+            .set_password(value)
+            .map_err(|error| AiError::Config(format!("cannot store the API key: {error}")))
+    }
+
+    fn delete(&self, key: &str) -> Result<(), AiError> {
+        match self.entry(key)?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(error) => Err(AiError::Config(format!(
+                "cannot delete the API key: {error}"
+            ))),
+        }
+    }
+}
+
 pub fn default_store() -> ChainStore {
-    ChainStore::new(vec![Box::new(EnvStore::new())])
+    ChainStore::new(vec![
+        Box::new(KeyringStore::default()),
+        Box::new(EnvStore::new()),
+    ])
 }

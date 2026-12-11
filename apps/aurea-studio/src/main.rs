@@ -1,10 +1,13 @@
 mod commands;
 
+use std::io::Read;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use ai_core::{AiError, AppConfig, ChainStore, EnvStore, Message, ProviderRegistry, SecretStore};
+use ai_core::{
+    AiError, AppConfig, ChainStore, EnvStore, KeyringStore, Message, ProviderRegistry, SecretStore,
+};
 use aurea_core::CoreError;
 use clap::{Parser, Subcommand};
 use serde_json::json;
@@ -30,9 +33,9 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Open the desktop UI (arrives in M4).
+    /// Open the desktop workshop UI.
     Ui,
-    /// Import an EPUB into the library.
+    /// Import an EPUB or text PDF into the library.
     Import {
         path: PathBuf,
         #[arg(long)]
@@ -239,6 +242,15 @@ enum ProvidersCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Store an API key in the OS keyring. Reads the key from stdin unless
+    /// --from-env names an environment variable.
+    SetKey {
+        provider: String,
+        #[arg(long, value_name = "ENV")]
+        from_env: Option<String>,
+    },
+    /// Remove a provider API key from the OS keyring.
+    DeleteKey { provider: String },
 }
 
 /// A CLI error that preserves the exit code of the layer that produced it.
@@ -459,6 +471,7 @@ async fn run(cli: Cli) -> Result<(), CliError> {
                                 "base_url": provider.base_url,
                                 "models": provider.models,
                                 "api_key_env": provider.api_key_env,
+                                "has_key": registry.has_key(&provider.id),
                             })
                         })
                         .collect();
@@ -468,16 +481,32 @@ async fn run(cli: Cli) -> Result<(), CliError> {
                             serde_json::to_string_pretty(&entries).unwrap_or_default()
                         );
                     } else {
-                        println!("{:<12} {:<20} BASE URL", "ID", "TYPE");
+                        println!("{:<12} {:<20} {:<5} BASE URL", "ID", "TYPE", "KEY");
                         for entry in entries {
                             println!(
-                                "{:<12} {:<20} {}",
+                                "{:<12} {:<20} {:<5} {}",
                                 entry["id"].as_str().unwrap_or("-"),
                                 entry["type"].as_str().unwrap_or("-"),
+                                if entry["has_key"].as_bool().unwrap_or(false) {
+                                    "yes"
+                                } else {
+                                    "no"
+                                },
                                 entry["base_url"].as_str().unwrap_or("-"),
                             );
                         }
                     }
+                    Ok(())
+                }
+                ProvidersCommand::SetKey { provider, from_env } => {
+                    let key = read_secret(from_env.as_deref())?;
+                    registry.set_key(&provider, &key)?;
+                    println!("Stored the API key for {provider} in the OS keyring");
+                    Ok(())
+                }
+                ProvidersCommand::DeleteKey { provider } => {
+                    registry.delete_key(&provider)?;
+                    println!("Removed the API key for {provider}");
                     Ok(())
                 }
                 ProvidersCommand::Test {
@@ -544,11 +573,35 @@ async fn run(cli: Cli) -> Result<(), CliError> {
     }
 }
 
+fn read_secret(from_env: Option<&str>) -> Result<String, AiError> {
+    let raw = match from_env {
+        Some(variable) => std::env::var(variable)
+            .map_err(|_| AiError::Config(format!("environment variable {variable} is not set")))?,
+        None => {
+            let mut buffer = String::new();
+            std::io::stdin()
+                .read_to_string(&mut buffer)
+                .map_err(|error| {
+                    AiError::Config(format!("cannot read the key from stdin: {error}"))
+                })?;
+            buffer
+        }
+    };
+    let key = raw.trim().to_owned();
+    if key.is_empty() {
+        return Err(AiError::InvalidInput("the API key is empty".to_owned()));
+    }
+    Ok(key)
+}
+
 fn registry(config_path: Option<PathBuf>) -> Result<ProviderRegistry, AiError> {
     let config = match config_path {
         Some(path) => AppConfig::load(&path)?,
         None => AppConfig::default(),
     };
-    let store: Arc<dyn SecretStore> = Arc::new(ChainStore::new(vec![Box::new(EnvStore::new())]));
+    let store: Arc<dyn SecretStore> = Arc::new(ChainStore::new(vec![
+        Box::new(KeyringStore::default()),
+        Box::new(EnvStore::new()),
+    ]));
     Ok(ProviderRegistry::new(config, store))
 }
