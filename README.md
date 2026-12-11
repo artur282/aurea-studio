@@ -8,7 +8,7 @@ Prepara tus audiolibros en el escritorio, con voces locales y sin nube, y pásal
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Status: M1–M8](https://img.shields.io/badge/status-M1%E2%80%93M8%20%C2%B7%20v1.0-brightgreen)](ROADMAP.md)
 
-> **Status: M1–M8 complete for Linux (v1.1.0), with post-v1 OCR.** EPUB and text-PDF import, scanned-PDF OCR (optional Poppler + Tesseract), the SQLite library, app-managed Piper and voice downloads, the Piper/FFmpeg pipeline, sentence marks, resumable conversion, a desktop workshop (egui/eframe) with settings and export, an MCP stdio server and Debian/AppImage/tarball packaging all work and are covered by tests. Real end-to-end: the app downloaded Piper 1.2.0 and a Spanish voice, imported EPUB, text-PDF and scanned-PDF books, converted them and produced valid Ogg/Opus files plus per-sentence marks. GPUI was rejected after the G4 probe (ADR 0004). macOS and Windows remain out of scope for v1.
+> **Status: M1–M8 complete for Linux (v1.1.0), with post-v1 OCR, batch conversion and update checks.** EPUB and text-PDF import, scanned-PDF OCR (optional Poppler + Tesseract), the SQLite library, app-managed Piper and voice downloads, the Piper/FFmpeg pipeline, sentence marks, resumable conversion, batch conversion, an explicit update check, a desktop workshop (egui/eframe) with settings and export, an MCP stdio server and Debian/AppImage/tarball packaging all work and are covered by tests. Real end-to-end: the app downloaded Piper 1.2.0 and a Spanish voice, imported EPUB, text-PDF and scanned-PDF books, converted them and produced valid Ogg/Opus files plus per-sentence marks. GPUI was rejected after the G4 probe (ADR 0004). macOS and Windows remain out of scope for v1.
 
 ## Why Aurea Studio
 
@@ -27,11 +27,11 @@ The target is Linux with an egui/eframe desktop shell. The CLI, the UI and the M
 - `aurea-voices`: public voice catalog (Hugging Face), MD5-verified voice downloads and the app-managed Piper runtime download.
 - `aurea-ui`: egui/eframe desktop shell with library, EPUB/PDF import, convert with live progress and cancel, a voice catalog with in-app downloads, jobs, export and a settings screen (folders, defaults, keep-temp, theme and UI scale) persisted in SQLite.
 - `aurea-mcp`: MCP stdio server with `list_books`, `list_voices`, `job_status` (read), `convert_book` and `export_to_device` (`--allow-write`), built on `mcp-kit`.
-- CLI: `ui`, `import` (EPUB/PDF, `--ocr-language`, `--no-ocr`), `library list|show|delete`, `voices list|install|catalog|download`, `piper install|status`, `convert` (resume, `--force`, `--keep-temp`, `--json`, `--quiet`), `export` (folder/zip/LAN), `jobs list|status`, `mcp`, plus `providers list|test|set-key|delete-key`, `models`, `chat` and `version`.
+- CLI: `ui`, `import` (EPUB/PDF, `--ocr-language`, `--no-ocr`), `library list|show|delete`, `voices list|install|catalog|download`, `piper install|status`, `convert` (resume, `--force`, `--keep-temp`, `--json`, `--quiet`), `batch` (language filter, parent output folder, skip existing bundles), `export` (folder/zip/LAN), `jobs list|status`, `update check`, `mcp`, plus `providers list|test|set-key|delete-key`, `models`, `chat` and `version`.
 - AI core: provider types, async provider trait, registry, JSON config, built-in catalog, OS-keyring secret store (kernel keyutils on Linux) with an environment fallback, and OpenAI-compatible, Anthropic, Gemini and mock adapters. AI is optional; conversion never calls a model.
 - `mcp-kit`: tool registry with JSON Schema, read-only default, `--allow-write` guard and a JSON-RPC stdio server.
 - Packaging: `scripts/package.sh` builds the tarball, a `.deb` with desktop entry/icon/AppStream metadata, an AppImage when `APPIMAGETOOL` is available, and a CycloneDX SBOM. The tag workflow publishes all artifacts with `SHA256SUMS` (ADR 0008).
-- 103 tests; no network is required. Real audio tests are gated by `AUREA_AUDIO_TESTS=1`; network catalog tests by `AUREA_NETWORK_TESTS=1`; OCR tests by `AUREA_OCR_TESTS=1`.
+- 105 tests; no network is required. Real audio tests are gated by `AUREA_AUDIO_TESTS=1`; network catalog tests by `AUREA_NETWORK_TESTS=1`; OCR tests by `AUREA_OCR_TESTS=1`.
 
 ## Run it
 
@@ -46,6 +46,8 @@ The target is Linux with an egui/eframe desktop shell. The CLI, the UI and the M
     cargo run -q -p aurea-studio -- voices catalog --language es
     cargo run -q -p aurea-studio -- voices download es_ES-carlfm-x_low
     cargo run -q -p aurea-studio -- convert <book-id> --voice es_ES-carlfm-x_low
+    cargo run -q -p aurea-studio -- batch --voice es_ES-carlfm-x_low --out /media/usb
+    cargo run -q -p aurea-studio -- update check
     cargo run -q -p aurea-studio -- export <book-id> --to /media/usb --zip
     cargo run -q -p aurea-studio -- export <book-id> --serve   # one-time LAN link + QR
     cargo run -q -p aurea-studio -- jobs status <job-id>

@@ -9,7 +9,16 @@ struct Fixture;
 
 impl Fixture {
     fn write(directory: &Path) -> PathBuf {
-        let path = directory.join("el-libro.epub");
+        Self::write_named(directory, "el-libro.epub", "El libro", "Primera frase.")
+    }
+
+    fn write_named(
+        directory: &Path,
+        file_name: &str,
+        title: &str,
+        first_sentence: &str,
+    ) -> PathBuf {
+        let path = directory.join(file_name);
         let file = std::fs::File::create(&path).unwrap();
         let mut writer = ZipWriter::new(file);
         let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
@@ -25,12 +34,11 @@ impl Fixture {
             )
             .unwrap();
         writer.start_file("OEBPS/content.opf", deflated).unwrap();
-        writer
-            .write_all(
-                br#"<?xml version="1.0" encoding="utf-8"?>
+        let opf = format!(
+            r#"<?xml version="1.0" encoding="utf-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
 <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-<dc:title>El libro</dc:title><dc:creator>Ana Perez</dc:creator><dc:language>es</dc:language>
+<dc:title>{title}</dc:title><dc:creator>Ana Perez</dc:creator><dc:language>es</dc:language>
 <meta name="cover" content="cover-img"/>
 </metadata>
 <manifest>
@@ -39,15 +47,14 @@ impl Fixture {
 <item id="cover-img" href="images/cover.jpg" media-type="image/jpeg"/>
 </manifest>
 <spine><itemref idref="c1"/><itemref idref="c2"/></spine>
-</package>"#,
-            )
-            .unwrap();
+</package>"#
+        );
+        writer.write_all(opf.as_bytes()).unwrap();
         writer.start_file("OEBPS/text/ch1.xhtml", deflated).unwrap();
-        writer
-            .write_all(
-                br#"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Uno</title></head><body><h1>Uno</h1><p>Primera frase.</p><p>Segunda frase.</p></body></html>"#,
-            )
-            .unwrap();
+        let first = format!(
+            r#"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Uno</title></head><body><h1>Uno</h1><p>{first_sentence}</p><p>Segunda frase.</p></body></html>"#
+        );
+        writer.write_all(first.as_bytes()).unwrap();
         writer.start_file("OEBPS/text/ch2.xhtml", deflated).unwrap();
         writer
             .write_all(
@@ -143,6 +150,86 @@ fn cli(data_dir: &Path, bin: &Path, args: &[&str]) -> Run {
 fn json_of(text: &str) -> serde_json::Value {
     serde_json::from_str(text.trim())
         .unwrap_or_else(|error| panic!("invalid JSON: {error}: {text}"))
+}
+
+#[test]
+fn batch_converts_every_book_and_skips_existing_bundles() {
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = directory.path().join("data");
+    let bin = fake_tools(directory.path());
+    let voice = make_voice(directory.path());
+    let first = Fixture::write_named(directory.path(), "uno.epub", "Libro uno", "Frase uno.");
+    let second = Fixture::write_named(directory.path(), "dos.epub", "Libro dos", "Frase dos.");
+
+    for path in [&first, &second] {
+        let imported = cli(
+            &data_dir,
+            &bin,
+            &["import", path.to_str().unwrap(), "--json"],
+        );
+        assert_eq!(imported.code, 0, "stderr: {}", imported.stderr);
+    }
+    let installed = cli(
+        &data_dir,
+        &bin,
+        &["voices", "install", voice.to_str().unwrap(), "--json"],
+    );
+    assert_eq!(installed.code, 0, "stderr: {}", installed.stderr);
+
+    let out = directory.path().join("batch-out");
+    let batch = cli(
+        &data_dir,
+        &bin,
+        &[
+            "batch",
+            "--voice",
+            "es_ES-sharvard-medium",
+            "--out",
+            out.to_str().unwrap(),
+            "--json",
+        ],
+    );
+    assert_eq!(batch.code, 0, "stderr: {}", batch.stderr);
+    let lines: Vec<serde_json::Value> = batch
+        .stdout
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(json_of)
+        .collect();
+    assert_eq!(lines.len(), 3, "stdout: {}", batch.stdout);
+    assert_eq!(lines[0]["status"], "completed");
+    assert_eq!(lines[1]["status"], "completed");
+    assert_eq!(lines[2]["status"], "batch_completed");
+    assert_eq!(lines[2]["total"], 2);
+    assert_eq!(lines[2]["completed"], 2);
+    assert_eq!(lines[2]["failed"], 0);
+    for slug in ["libro-uno", "libro-dos"] {
+        assert!(out.join(slug).join("book.opus").is_file());
+        assert!(out.join(slug).join("book.marks.json").is_file());
+    }
+
+    let again = cli(
+        &data_dir,
+        &bin,
+        &[
+            "batch",
+            "--voice",
+            "es_ES-sharvard-medium",
+            "--out",
+            out.to_str().unwrap(),
+            "--json",
+        ],
+    );
+    assert_eq!(again.code, 0, "stderr: {}", again.stderr);
+    let lines: Vec<serde_json::Value> = again
+        .stdout
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(json_of)
+        .collect();
+    assert_eq!(lines[0]["status"], "skipped");
+    assert_eq!(lines[1]["status"], "skipped");
+    assert_eq!(lines[2]["skipped"], 2);
 }
 
 #[test]

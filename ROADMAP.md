@@ -18,18 +18,21 @@
 - [x] M7: MCP `list_books`, `list_voices`, `job_status`, `convert_book` and `export_to_device`; optional AI providers with OS-keyring keys (issue #13).
 - [x] M8: release tarball, `.deb`, AppImage, CycloneDX SBOM, checksums and demo script (issue #14; ADR 0008).
 - [x] Post-v1: OCR fallback for scanned PDFs through Poppler + Tesseract, with `--ocr-language`, `--no-ocr`, a real fixture and CI coverage (issue #17; ADR 0009).
+- [x] Post-v1: batch conversion with a language filter, a parent output folder, per-book JSON results and skip-existing bundles (issue #18).
+- [x] Post-v1: explicit update check against GitHub releases; it reports the URL and never downloads or installs (issue #19).
 
 ## Next
 
 - [ ] macOS and Windows builds, keyrings and Piper assets.
 - [ ] Bundled FFmpeg and a static/musl build for older distributions.
-- [ ] Waveform preview, batch conversion and auto-update.
+- [ ] Waveform preview.
 - [ ] Direct Áurea camelCase sidecar interop.
 
 ## Known gaps
 
 - The release artifacts target Ubuntu 24.04 (the CI runner glibc floor); older distributions need a source build.
 - FFmpeg remains a system dependency.
+- The update check is manual and report-only; there is no automatic download or installation.
 - MCP `convert_book` blocks the stdio server while it runs; acceptable for a local single-user server in v1.
 - PDF imports the text layer; OCR covers PDFs with no text layer at all. Mixed PDFs keep their text pages and skip image-only pages. Complex layouts may need manual chapter review.
 - The desktop shell has no automated visual test: model and services are tested, and visual QA is manual through `computer-use-linux`.
@@ -39,8 +42,7 @@
 
 - [ ] macOS and Windows builds.
 - [ ] Bundled Piper voices and FFmpeg.
-- [ ] Waveform preview and batch conversion.
-- [ ] Auto-update.
+- [ ] Waveform preview.
 
 ## Out of scope for v1
 

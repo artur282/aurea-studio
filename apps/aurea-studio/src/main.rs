@@ -32,9 +32,47 @@ struct Cli {
 }
 
 #[derive(Subcommand)]
+enum UpdateCommand {
+    /// Compare the running version with the latest GitHub release.
+    Check {
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand)]
 enum Command {
     /// Open the desktop workshop UI.
     Ui,
+    /// Check the latest published release without installing it.
+    Update {
+        #[command(subcommand)]
+        command: UpdateCommand,
+    },
+    /// Convert every selected book with the same voice and settings.
+    Batch {
+        /// Only books whose language matches this tag (for example es or es-ES).
+        #[arg(long)]
+        language: Option<String>,
+        #[arg(long)]
+        voice: Option<String>,
+        #[arg(long, default_value_t = 1.0)]
+        speed: f32,
+        /// Parent folder; each book is written to <out>/<slug>/.
+        #[arg(long)]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        bitrate: Option<String>,
+        #[arg(long)]
+        keep_temp: bool,
+        /// Overwrite bundles that already exist.
+        #[arg(long)]
+        force: bool,
+        #[arg(long)]
+        json: bool,
+        #[arg(long)]
+        quiet: bool,
+    },
     /// Import an EPUB or PDF into the library. Scanned PDFs use OCR.
     Import {
         path: PathBuf,
@@ -321,6 +359,39 @@ async fn run(cli: Cli) -> Result<(), CliError> {
     match command {
         Command::Ui => {
             aurea_ui::run(workspace)?;
+            Ok(())
+        }
+        Command::Update {
+            command: UpdateCommand::Check { json },
+        } => {
+            commands::update::check(json)?;
+            Ok(())
+        }
+        Command::Batch {
+            language,
+            voice,
+            speed,
+            out,
+            bitrate,
+            keep_temp,
+            force,
+            json,
+            quiet,
+        } => {
+            commands::batch::run(
+                &workspace,
+                commands::batch::BatchSettings {
+                    language,
+                    voice,
+                    speed,
+                    out,
+                    bitrate,
+                    keep_temp,
+                    force,
+                    json,
+                    quiet,
+                },
+            )?;
             Ok(())
         }
         Command::Import {
