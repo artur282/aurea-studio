@@ -12,7 +12,7 @@ use aurea_voices::{CatalogEntry, VoiceCatalog};
 
 use crate::convert::{start, ConvertHandle};
 use crate::downloads::{
-    start_catalog, start_piper_install, start_voice_download, TaskHandle, TaskOutcome,
+    start_catalog, start_export, start_piper_install, start_voice_download, TaskHandle, TaskOutcome,
 };
 use crate::model::UiModel;
 
@@ -57,6 +57,11 @@ enum Action {
     },
     DownloadVoice(CatalogEntry),
     InstallPiper,
+    Export {
+        book_id: String,
+        destination: PathBuf,
+        zip: bool,
+    },
 }
 
 struct StudioApp {
@@ -74,6 +79,7 @@ struct StudioApp {
     catalog_task: Option<TaskHandle>,
     catalog_search: String,
     catalog_reported: bool,
+    export_path: String,
 }
 
 impl StudioApp {
@@ -82,6 +88,7 @@ impl StudioApp {
         if let Err(error) = model.refresh() {
             model.status = format!("Cannot open the library: {error}");
         }
+        let export_path = model.workspace.root().join("export").display().to_string();
         Self {
             model,
             tab: Tab::Library,
@@ -93,6 +100,7 @@ impl StudioApp {
             overwrite: false,
             convert: None,
             conversion_reported: false,
+            export_path,
             catalog: None,
             catalog_task: None,
             catalog_search: String::new(),
@@ -191,6 +199,26 @@ impl StudioApp {
                         Some(start_piper_install(self.model.workspace.clone(), false));
                 }
             }
+            Action::Export {
+                book_id,
+                destination,
+                zip,
+            } => {
+                if destination.as_os_str().is_empty() {
+                    self.model.status = "Choose an export folder first".to_owned();
+                    return;
+                }
+                if self.catalog_task.is_none() {
+                    self.catalog_reported = false;
+                    self.catalog_task = Some(start_export(
+                        self.model.workspace.clone(),
+                        aurea_core::Id::from(book_id.as_str()),
+                        destination,
+                        zip,
+                        true,
+                    ));
+                }
+            }
         }
     }
 
@@ -242,6 +270,17 @@ impl StudioApp {
             }
             Some(Ok(TaskOutcome::Piper(binary))) => {
                 self.model.status = format!("Piper installed at {}", binary.display());
+            }
+            Some(Ok(TaskOutcome::Export(summary))) => {
+                self.model.status = format!(
+                    "Exported to {}{}",
+                    summary.folder.display(),
+                    summary
+                        .zip
+                        .as_ref()
+                        .map(|zip| format!(" and {}", zip.display()))
+                        .unwrap_or_default()
+                );
             }
             Some(Err(error)) => self.model.status = error,
             None => {}
@@ -425,6 +464,41 @@ impl StudioApp {
         if running {
             ui.label(RichText::new("A conversion is already running.").small());
         }
+
+        ui.separator();
+        ui.heading("Export");
+        ui.add(
+            egui::TextEdit::singleline(&mut self.export_path)
+                .hint_text("/media/usb or /path/to/export")
+                .desired_width(360.0),
+        );
+        let busy = self
+            .catalog_task
+            .as_ref()
+            .is_some_and(|handle| handle.snapshot().running);
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(!busy, egui::Button::new("Export folder"))
+                .clicked()
+            {
+                self.apply(Action::Export {
+                    book_id: book.id.to_string(),
+                    destination: PathBuf::from(self.export_path.trim()),
+                    zip: false,
+                });
+            }
+            if ui
+                .add_enabled(!busy, egui::Button::new("Export zip"))
+                .clicked()
+            {
+                self.apply(Action::Export {
+                    book_id: book.id.to_string(),
+                    destination: PathBuf::from(self.export_path.trim()),
+                    zip: true,
+                });
+            }
+            ui.label(RichText::new("LAN link: aurea-studio export <id> --serve").small());
+        });
     }
 
     fn voices(&mut self, ui: &mut egui::Ui) {

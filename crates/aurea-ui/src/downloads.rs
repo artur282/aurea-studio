@@ -3,6 +3,8 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use aurea_core::Id;
+use aurea_pipeline::export::{export_to_folder, ExportSummary};
 use aurea_pipeline::{record_voice, Workspace};
 use aurea_tts::VoiceInfo;
 use aurea_voices::{CatalogEntry, DownloadProgress, VoiceCatalog};
@@ -13,6 +15,7 @@ pub enum TaskOutcome {
     Catalog(VoiceCatalog),
     Voice(VoiceInfo),
     Piper(PathBuf),
+    Export(ExportSummary),
 }
 
 /// Snapshot of a background task for rendering.
@@ -66,6 +69,29 @@ pub fn start_piper_install(workspace: Workspace, force: bool) -> TaskHandle {
         let binary = aurea_voices::install_piper(&workspace.bin_dir(), force, &mut on_progress)
             .map_err(|error| error.to_string())?;
         Ok(TaskOutcome::Piper(binary))
+    })
+}
+
+/// Exports a converted bundle to a folder or a zip.
+pub fn start_export(
+    workspace: Workspace,
+    book_id: Id,
+    destination: PathBuf,
+    zip: bool,
+    force: bool,
+) -> TaskHandle {
+    spawn("exporting the bundle", move |_state| {
+        let store = workspace.open_store().map_err(|error| error.to_string())?;
+        let summary = export_to_folder(
+            &store,
+            &workspace.output_dir(),
+            &book_id,
+            &destination,
+            zip,
+            force,
+        )
+        .map_err(|error| error.to_string())?;
+        Ok(TaskOutcome::Export(summary))
     })
 }
 
