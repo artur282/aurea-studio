@@ -86,6 +86,6 @@ echo "==> SBOM"
 python3 "$ROOT/scripts/sbom.py" "$VERSION" "$DIST/aurea-studio-${VERSION}-sbom.cdx.json"
 
 echo "==> checksums"
-(cd "$DIST" && sha256sum aurea-studio-* > SHA256SUMS)
+(cd "$DIST" && sha256sum aurea-studio* > SHA256SUMS)
 
 ls -lh "$DIST"
