@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf};
 
 use aurea_core::CoreError;
 use aurea_import::{content_hash, import, import_with, ImportOptions};
+use lopdf::content::{Content, Operation};
+use lopdf::{dictionary, Document, Object, Stream};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
@@ -278,13 +280,83 @@ fn enforces_the_size_limit() {
     }
 }
 
+fn pdf_fixture(path: &Path) {
+    let mut document = Document::with_version("1.5");
+    let pages_id = document.new_object_id();
+    let font_id = document.add_object(dictionary! {
+        "Type" => "Font",
+        "Subtype" => "Type1",
+        "BaseFont" => "Courier",
+    });
+    let resources_id = document.add_object(dictionary! {
+        "Font" => dictionary! { "F1" => font_id },
+    });
+    let mut kids: Vec<Object> = Vec::new();
+    for text in ["Hola mundo.", "Segunda pagina."] {
+        let content = Content {
+            operations: vec![
+                Operation::new("BT", vec![]),
+                Operation::new("Tf", vec!["F1".into(), 14.into()]),
+                Operation::new("Td", vec![72.into(), 720.into()]),
+                Operation::new("Tj", vec![Object::string_literal(text)]),
+                Operation::new("ET", vec![]),
+            ],
+        };
+        let content_id =
+            document.add_object(Stream::new(dictionary! {}, content.encode().unwrap()));
+        let page_id = document.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "Contents" => content_id,
+        });
+        kids.push(page_id.into());
+    }
+    let count = kids.len() as i64;
+    document.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => kids,
+            "Count" => count,
+            "Resources" => resources_id,
+            "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+        }),
+    );
+    let catalog_id = document.add_object(dictionary! {
+        "Type" => "Catalog",
+        "Pages" => pages_id,
+    });
+    let info_id = document.add_object(dictionary! {
+        "Title" => Object::string_literal("Libro PDF"),
+        "Author" => Object::string_literal("Ana"),
+    });
+    document.trailer.set("Root", catalog_id);
+    document.trailer.set("Info", info_id);
+    document.compress();
+    document.save(path).unwrap();
+}
+
+#[test]
+fn imports_text_pdf_pages_as_chapters() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("book.pdf");
+    pdf_fixture(&path);
+    let imported = import(&path).unwrap();
+    assert_eq!(imported.title, "Libro PDF");
+    assert_eq!(imported.author.as_deref(), Some("Ana"));
+    assert_eq!(imported.chapters.len(), 2);
+    assert_eq!(imported.chapters[0].title, "Page 1");
+    assert_eq!(imported.chapters[0].paragraphs, vec!["Hola mundo."]);
+    assert_eq!(imported.chapters[1].paragraphs, vec!["Segunda pagina."]);
+    assert_eq!(imported.source_hash.len(), 64);
+}
+
 #[test]
 fn rejects_unsupported_formats_and_missing_files() {
     let directory = tempfile::tempdir().unwrap();
     let pdf = directory.path().join("book.pdf");
     std::fs::write(&pdf, b"%PDF-1.7").unwrap();
-    let error = import(&pdf).unwrap_err();
-    assert!(matches!(error, CoreError::UnsupportedFormat(message) if message.contains("M6")));
+    assert!(matches!(import(&pdf).unwrap_err(), CoreError::Import(_)));
 
     let text = directory.path().join("book.txt");
     std::fs::write(&text, b"hola").unwrap();

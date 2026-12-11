@@ -9,6 +9,8 @@ description = "EPUB and PDF import for Aurea Studio"
 
 [dependencies]
 aurea-core = { path = "../aurea-core" }
+pdf-extract = "0.12.1"
+lopdf = "0.42"
 quick-xml = "0.42.0"
 serde_json.workspace = true
 sha2 = "0.11.3"

@@ -147,7 +147,7 @@ impl StudioApp {
             },
             Action::Import(path) => {
                 if path.as_os_str().is_empty() {
-                    self.model.status = "Type the path to an EPUB file first".to_owned();
+                    self.model.status = "Type the path to an EPUB or PDF file first".to_owned();
                     return;
                 }
                 match self.model.import(&path) {
@@ -427,7 +427,7 @@ impl StudioApp {
                     ui.heading("Library");
                     ui.add_space(4.0);
                     if books.is_empty() {
-                        ui.label("No books yet. Import an EPUB on the right.");
+                        ui.label("No books yet. Import an EPUB or text PDF on the right.");
                     }
                     egui::ScrollArea::vertical().show(ui, |ui| {
                         for (index, book) in books.iter().enumerate() {
@@ -455,10 +455,10 @@ impl StudioApp {
                 ui.horizontal(|ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.import_path)
-                            .hint_text("/path/to/book.epub")
+                            .hint_text("/path/to/book.epub or book.pdf")
                             .desired_width(430.0),
                     );
-                    if ui.button("Import EPUB").clicked() {
+                    if ui.button("Import book").clicked() {
                         self.apply(Action::Import(PathBuf::from(self.import_path.trim())));
                     }
                 });

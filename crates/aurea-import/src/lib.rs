@@ -2,9 +2,11 @@
 //!
 //! The importer reads the EPUB container, package document and spine, extracts
 //! plain-text paragraphs in reading order and computes a stable content hash so
-//! the library can detect duplicates. PDF import arrives in M6.
+//! the library can detect duplicates. PDF import extracts the text layer page by
+//! page; scanned PDFs without text are rejected with a clear error.
 
 mod epub;
+mod pdf;
 mod xhtml;
 mod xml;
 
@@ -70,11 +72,9 @@ pub fn import_with(path: &Path, options: &ImportOptions) -> Result<ImportedBook,
         .unwrap_or_default();
     match extension.as_str() {
         "epub" => epub::import(path, options),
-        "pdf" => Err(CoreError::UnsupportedFormat(
-            "PDF import arrives in M6".to_owned(),
-        )),
+        "pdf" => pdf::import(path, options),
         other => Err(CoreError::UnsupportedFormat(format!(
-            "{other}: unsupported format (EPUB is the only supported input)"
+            "{other}: unsupported format (EPUB and PDF are the supported inputs)"
         ))),
     }
 }
@@ -100,6 +100,10 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
         let _ = write!(output, "{byte:02x}");
     }
     output
+}
+
+pub(crate) fn normalize_page_text(text: &str) -> String {
+    aurea_core::text::normalize_paragraph(text)
 }
 
 pub(crate) fn utf8(bytes: &[u8]) -> String {
