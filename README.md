@@ -124,7 +124,7 @@ FFmpeg is a system dependency on every platform. Piper and the voices are downlo
       ]
     }
 
-Áurea currently writes per-chapter camelCase sidecars. Emitting those directly from Aurea Studio is a future interop task; the plan schema is authoritative for this repository.
+Áurea still needs its bundle importer. Aurea Studio can already emit the per-chapter camelCase sidecars it consumes: `export --android-sidecars` writes `android/chapter_XXXXX.json` (ADR 0013). The book-level marks schema remains the primary contract for this repository.
 
 ## Product plan
 

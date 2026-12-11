@@ -344,7 +344,7 @@ Tools:
 
 - GPUI is younger than Tauri; APIs can change.
 - Fewer ready-made widgets; some components must be built.
-- Linux-first; macOS/Windows support depends on GPUI.
+- Linux-first; unsigned macOS and Windows binaries are built post-v1 (ADR 0011).
 - UI testing is harder; core/CLI/MCP carry most of the test weight.
 
 ### 9.3 Mitigations
@@ -388,8 +388,8 @@ CI: `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, CLI/MCP tests
 ## 12. Packaging and distribution
 
 - Linux: AppImage + deb (Tauri not used; cargo build + packaging script).
-- macOS: later; GPUI support and codesigning.
-- Windows: later; GPUI support.
+- macOS: unsigned tar.gz for Intel and Apple Silicon; signing/notarization later (ADR 0011).
+- Windows: unsigned zip; signing/installer later (ADR 0011).
 - GitHub Releases with checksums and SBOM.
 - No auto-update in v1; document manual upgrade.
 - Runtime dependencies: Piper voices (download/manual), FFmpeg (system or bundled later).
@@ -429,7 +429,7 @@ Definition of done: see `00-shared-platform.md` §10 plus the audio/marks proof.
 Open questions:
 
 - Which Piper voices ship as the default set (size vs quality)?
-- Is a bundled FFmpeg binary acceptable for the AppImage, or a system dependency?
-- Do we need a waveform view in v1, or only sentence marks?
+- FFmpeg stays a documented system dependency on every platform (ADR 0012).
+- The waveform preview shipped post-v1 (ADR 0010).
 - Is GPUI stable enough for the library/queue UI, or do we need a fallback plan?
 - Do we support macOS in the first release or after the portfolio deadline?
