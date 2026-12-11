@@ -1,6 +1,6 @@
 # Aurea Studio roadmap
 
-**Status: M1–M8 complete on Linux, macOS and Windows (v1.3.0).** EPUB and text-PDF import, the SQLite library, app-managed Piper and voice downloads, the Piper/FFmpeg pipeline, sentence marks, resumable conversion, an egui/eframe desktop workshop with settings and export, an MCP stdio server, OS-keyring provider keys and Debian/AppImage/tarball packaging are implemented and covered by tests.
+**Status: M1–M8 complete on Linux, macOS and Windows (v1.4.0).** EPUB and text-PDF import, the SQLite library, app-managed Piper and voice downloads, the Piper/FFmpeg pipeline, sentence marks, resumable conversion, an egui/eframe desktop workshop with settings and export, an MCP stdio server, OS-keyring provider keys and Debian/AppImage/tarball packaging are implemented and covered by tests.
 
 ## Now
 
