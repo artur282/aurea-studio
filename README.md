@@ -4,34 +4,79 @@ Prepara tus audiolibros en el escritorio, con voces locales y sin nube, y pásal
 
 [![CI](https://github.com/artur282/aurea-studio/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/artur282/aurea-studio/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Status: Phase 0](https://img.shields.io/badge/status-phase%200%20%C2%B7%20Rust%20core-yellow)](ROADMAP.md)
+[![Status: M1–M3](https://img.shields.io/badge/status-M1%E2%80%93M3%20%C2%B7%20CLI-yellow)](ROADMAP.md)
 
-> **Status: Phase 0.** This repository contains the Rust shared core and the complete plan. The GPUI desktop app, EPUB/PDF import, Piper/FFmpeg pipeline and library are **not implemented yet**. There is no packaged release, demo video or published metric.
+> **Status: M1–M3 implemented in the CLI.** EPUB import, the SQLite library, the Piper/FFmpeg pipeline, sentence marks and resumable conversion work and are covered by 72 tests. The GPUI desktop (M4), voices/settings UI (M5), PDF import (M6), MCP/AI (M7) and packaging (M8) are **not implemented yet**. There is no release, demo video or published metric.
 
 ## Why Aurea Studio
 
-Áurea reads EPUB and PDF on Android. Preparing an audiobook on a phone is slow, and real-time text-to-speech drains the battery. Aurea Studio moves that work to the desktop: import the book, split it into chapters and sentences, synthesize with local Piper voices, encode Ogg/Opus with FFmpeg and export the bundle plus sentence marks to the phone over the LAN or USB. No cloud, no account, no telemetry.
+Áurea reads EPUB and PDF on Android. Preparing an audiobook on a phone is slow, and real-time text-to-speech drains the battery. Aurea Studio moves that work to the desktop: import the book, split it into chapters and sentences, synthesize with local Piper voices, encode Ogg/Opus with FFmpeg and export the bundle plus sentence marks to the phone. No cloud, no account, no telemetry.
 
 The first target is Linux with a pure-Rust GPUI interface. The core is built so the CLI and the future UI share the same services.
 
 ## What works today
 
-- A Cargo workspace with `crates/ai-core`, `crates/mcp-kit` and `apps/aurea-studio`.
-- `ai-core`: provider types, async provider trait, registry, JSON config, built-in catalog, secret-store trait and OpenAI-compatible, Anthropic, Gemini and mock adapters.
-- `mcp-kit`: tool registry with JSON Schema, read-only default, `--allow-write` guard and a JSON-RPC stdio server (initialize, tools/list, tools/call, ping).
-- `aurea-studio` CLI: `providers list`, `providers test`, `models`, `chat` and `version`.
-- 15 tests; no live provider call is required.
+- A Cargo workspace with `crates/ai-core`, `crates/mcp-kit`, `crates/aurea-core`, `crates/aurea-import`, `crates/aurea-store`, `crates/aurea-tts` and `apps/aurea-studio`.
+- `aurea-core`: domain model (book, chapter, sentence, voice, job), UUIDv7 ids, RFC 3339 timestamps, job state machine, marks schema with validation, deterministic text normalization and language-aware sentence splitting (protects titles, decimals, URLs, emails and dialogue).
+- `aurea-import`: EPUB container, OPF metadata, spine reading order, cover extraction, HTML-to-paragraph extraction, DRM/encryption rejection, SHA-256 content hashes and a configurable size limit. PDF returns a clear “arrives in M6” error.
+- `aurea-store`: SQLite (bundled) migrations for the plan schema, books/chapters/sentences, voices, jobs and `job_chapters`, settings, cascade deletes and crash recovery (`running` jobs become `paused`).
+- `aurea-tts`: Piper subprocess with `--length_scale = 1 / speed`, FFmpeg Ogg/Opus encoding, real WAV frame durations, sentence marks, atomic output, cancellation and temp cleanup, voice folder inspection and local installation.
+- CLI: `import`, `library list|show|delete`, `voices list|install`, `convert` (resume, `--force`, `--keep-temp`, `--json`, `--quiet`), `jobs list|status`, plus the Phase 0 provider commands (`providers`, `models`, `chat`, `version`).
+- AI core: provider types, async provider trait, registry, JSON config, built-in catalog, secret-store trait and OpenAI-compatible, Anthropic, Gemini and mock adapters.
+- `mcp-kit`: tool registry with JSON Schema, read-only default, `--allow-write` guard and a JSON-RPC stdio server.
+- 72 tests; no network is required. Real audio tests are gated by `AUREA_AUDIO_TESTS=1`.
 
-Run it:
+## Run it
 
     git clone https://github.com/artur282/aurea-studio.git
     cd AureaStudio
     cargo test --workspace
-    cargo run -q -p aurea-studio -- models
-    cargo run -q -p aurea-studio -- chat "hola" --provider mock
-    cargo run -q -p aurea-studio -- providers list
 
-The mock provider is the default; no API key or network is needed.
+    cargo run -q -p aurea-studio -- import ~/Books/book.epub --json
+    cargo run -q -p aurea-studio -- library list
+    cargo run -q -p aurea-studio -- voices install ~/piper-voices/es_ES-sharvard-medium
+    cargo run -q -p aurea-studio -- convert <book-id> --voice es_ES-sharvard-medium
+    cargo run -q -p aurea-studio -- jobs status <job-id>
+
+The data root is `~/AureaStudio` (override with `--data-dir` or `AUREA_STUDIO_HOME`):
+
+    ~/AureaStudio/
+      library.db
+      library/<book-id>/source.epub
+      library/<book-id>/cover.jpg
+      voices/<voice-id>/voice.onnx
+      voices/<voice-id>/voice.onnx.json
+      output/<book-slug>/book.opus
+      output/<book-slug>/book.marks.json
+      output/<book-slug>/cover.jpg
+      output/<book-slug>/metadata.json
+      temp/<job-id>/                  # resumable chapter cache
+
+`convert` resumes a paused or crashed job: completed chapters are reused from the temp cache, never re-encoded. A finished bundle is not overwritten without `--force`.
+
+## Marks
+
+`book.marks.json` follows the product plan (§3.5): book-level metadata and per-chapter, per-sentence spans measured from the synthesized WAV frames.
+
+    {
+      "version": 1,
+      "book_id": "…",
+      "title": "…",
+      "language": "es",
+      "voice": "es_ES-sharvard-medium",
+      "duration_ms": 123456,
+      "chapters": [
+        {
+          "index": 0,
+          "title": "Capítulo 1",
+          "start_ms": 0,
+          "end_ms": 60000,
+          "sentences": [{"start_ms": 0, "end_ms": 2500, "text": "…"}]
+        }
+      ]
+    }
+
+Áurea currently writes per-chapter camelCase sidecars. Emitting those directly from Aurea Studio is an interop task for M5; the plan schema is authoritative for this repository.
 
 ## Product plan
 
@@ -43,23 +88,27 @@ The complete working plan lives in [`docs/plans/`](docs/plans/):
 - [`portfolio-2027.md`](docs/plans/portfolio-2027.md) — the three-product portfolio and the market evidence.
 - [`IMPLEMENTATION-NOTE.md`](docs/plans/IMPLEMENTATION-NOTE.md) — how the Rust core is organized in this repository.
 
-## Planned architecture
+## Architecture
 
     GPUI desktop (Rust) ──┐
     CLI (clap) ───────────┼── core services ── SQLite
     MCP (stdio) ──────────┘        │
-                                   ├── EPUB/PDF import
-                                   ├── Piper TTS
-                                   ├── FFmpeg encode
-                                   └── optional AI helpers
+                                   ├── EPUB import (aurea-import)
+                                   ├── Piper TTS (aurea-tts)
+                                   ├── FFmpeg encode (aurea-tts)
+                                   └── optional AI helpers (ai-core)
 
-The planned crates are `aurea-core` (domain), `aurea-import`, `aurea-tts`, `aurea-store`, `aurea-ai`, `aurea-mcp`, `aurea-cli` and `aurea-ui`. Phase 0 already provides `ai-core` and `mcp-kit`; the next milestone adds the domain and SQLite.
+Rules: `aurea-core` has no UI and no I/O beyond the filesystem types it stores; `aurea-import`, `aurea-tts` and `aurea-store` implement the pipeline around it; `apps/aurea-studio` dispatches subcommands and will host GPUI in M4. The CLI and the future UI call the same services.
 
 ## Repository layout
 
     AureaStudio/
-      crates/ai-core/         Provider registry, adapters, config, secret-store trait
+      crates/ai-core/         AI provider registry, adapters, config, secret-store trait
       crates/mcp-kit/         MCP tool registry and stdio JSON-RPC server
+      crates/aurea-core/      Domain model, text processing, marks, job state machine
+      crates/aurea-import/    EPUB import
+      crates/aurea-store/     SQLite library and job persistence
+      crates/aurea-tts/       Piper synthesis, FFmpeg encoding, voice packages
       apps/aurea-studio/      CLI entry point (future desktop entry point)
       docs/plans/             Complete product and platform plan
       docs/decisions/         Architecture decision records
@@ -69,12 +118,12 @@ The planned crates are `aurea-core` (domain), `aurea-import`, `aurea-tts`, `aure
 
 ## Requirements
 
-For the current Phase 0:
-
 - Rust stable (the toolchain file pins the stable channel)
 - GNU Make
+- FFmpeg with `libopus` for conversion
+- The `piper` binary and a local voice package (ONNX model + JSON config)
 
-The product phases will add Piper, FFmpeg, GPUI dependencies and packaging tools. Real audio tests will be gated behind `AUREA_AUDIO_TESTS=1`.
+No network is needed at runtime. Real audio tests run only with `AUREA_AUDIO_TESTS=1`.
 
 ## Development
 
@@ -88,22 +137,22 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the issue-first workflow and commit
 
 - Every push and pull request to `main` runs rustfmt, clippy with `-D warnings`, the workspace tests, a release build and a workflow YAML parse.
 - Releases are tag-driven (`v*`). The workflow builds a Linux tarball, writes `SHA256SUMS` and publishes a GitHub release. There is no release yet.
-- Branch protection blocks force pushes and deletion; it does not force pull requests for this personal repository.
 
 ## Security and privacy
 
-- Local-first: no account, no telemetry and no cloud TTS by default.
-- AI keys, when enabled, will live in the OS keyring; they are never logged or written to the repository.
+- Local-first: no account, no telemetry and no cloud TTS.
+- AI keys, when enabled, live in the OS keyring; they are never logged or written to the repository.
 - The future LAN export server will bind to the local network, use a one-time token with a short expiry, reject path traversal and never expose the library root directly.
 - Book text is untrusted input: prompts will treat it as data, not instructions.
 - Report a vulnerability through [GitHub private advisory](https://github.com/artur282/aurea-studio/security/advisories/new), never in a public issue.
 
 ## Limitations
 
-- This is Phase 0: no desktop UI, EPUB/PDF import, Piper, FFmpeg, SQLite library, export, packaging or release.
-- The provider catalog is a starting point, not a live model registry. Unknown models are configurable.
-- The GPUI version is not integrated yet; the plan documents the stability risk and the fallback decision.
-- The CLI currently exposes the platform core, not the audiobook workflow. That arrives in M1–M3.
+- The desktop UI does not exist yet: `aurea-studio` with no subcommand explains that it arrives in M4.
+- Real Piper synthesis is not verified on this machine: `piper` and voice packages are not installed. The pipeline is covered with a fake synthesizer and real FFmpeg Opus encoding (`AUREA_AUDIO_TESTS=1`).
+- PDF import, LAN/USB export, MCP tools, AI helpers and packaging are specified, not built.
+- The marks schema follows the plan; direct Áurea camelCase sidecars are pending in M5.
+- The provider catalog is a starting point, not a live model registry.
 
 ## License
 

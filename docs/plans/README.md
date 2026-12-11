@@ -12,7 +12,7 @@ This directory contains the complete plan for this product and the shared platfo
 
 ## Status
 
-Phase 0 is implemented in this repository: the shared platform core and the repository contract. The product itself is not implemented yet. See the root `README.md` and `ROADMAP.md` for the honest current state.
+Phase 0 (shared platform core) and milestones M1–M3 (EPUB import, SQLite library, Piper/FFmpeg pipeline, sentence marks and CLI conversion with resume) are implemented in this repository. The GPUI desktop, PDF, export, MCP/AI and packaging are not built yet. See the root `README.md`, `ROADMAP.md` and `docs/decisions/0002-m1-m3-implementation.md` for the honest current state.
 
 ## How to use it
 

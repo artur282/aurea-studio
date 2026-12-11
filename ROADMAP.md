@@ -1,6 +1,6 @@
 # Aurea Studio roadmap
 
-**Status:** Phase 0 is implemented: `ai-core`, `mcp-kit` and a minimal CLI. The desktop app, Piper pipeline and EPUB/PDF import are specified, not built.
+**Status: M1–M3 are implemented in the CLI.** EPUB import, SQLite library, Piper/FFmpeg pipeline, sentence marks and resumable conversion work and are covered by tests. The desktop app, PDF, export, MCP and packaging are specified, not built.
 
 ## Now
 
@@ -9,17 +9,22 @@
 - [x] Provider registry and OpenAI-compatible/Anthropic/Gemini/mock adapters.
 - [x] MCP stdio kit with a read-only default and a write guard.
 - [x] Complete plan in `docs/plans/`.
-- [ ] M1: core domain, SQLite and EPUB import.
-- [ ] M2: Piper and FFmpeg pipeline for one chapter.
-- [ ] M3: CLI conversion with resume.
+- [x] M1: core domain, SQLite and EPUB import (issues #7; commits `feat(core)`, `feat(store)`, `feat(import)`).
+- [x] M2: Piper and FFmpeg pipeline for one chapter (issue #8; commit `feat(tts)`; real FFmpeg Opus test gated by `AUREA_AUDIO_TESTS=1`).
+- [x] M3: CLI conversion with resume (issue #9; commits `feat(cli)`; end-to-end CLI test with a resumed job).
 
 ## Next
 
 - [ ] M4: GPUI shell, library and conversion views.
-- [ ] M5: voices, settings and LAN export.
+- [ ] M5: voices, settings and LAN export (plus direct Áurea sidecar interop).
 - [ ] M6: PDF import and sentence marks.
 - [ ] M7: MCP tools and optional AI helpers.
 - [ ] M8: packaging, README demo and signed artifacts.
+
+## Known gaps
+
+- Real Piper synthesis is unverified on the development machine: the binary and voice packages are absent. Install `piper` and a voice folder to run the product path; the pipeline itself is tested with a fake synthesizer and real FFmpeg.
+- `convert` cancel is “stop the process”; the next run recovers the job as paused and resumes. A UI cancel button arrives with M4.
 
 ## Later
 
