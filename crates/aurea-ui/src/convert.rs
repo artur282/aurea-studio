@@ -1,0 +1,159 @@
+//! Background conversion state for the desktop shell.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use aurea_core::{CoreError, Id};
+use aurea_pipeline::{convert, ConvertRequest, PipelinePaths, Progress, Workspace};
+
+/// Snapshot of a background conversion for rendering.
+#[derive(Debug, Clone, Default)]
+pub struct ConvertState {
+    pub running: bool,
+    pub fraction: f32,
+    pub message: String,
+    pub output_dir: Option<PathBuf>,
+    pub outcome: Option<Result<ConvertOutcome, String>>,
+}
+
+/// Result of a finished background conversion.
+#[derive(Debug, Clone)]
+pub struct ConvertOutcome {
+    pub duration_ms: i64,
+    pub chapters: usize,
+    pub output_dir: PathBuf,
+}
+
+/// Handle to a background conversion thread.
+pub struct ConvertHandle {
+    state: Arc<Mutex<ConvertState>>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl ConvertHandle {
+    pub fn snapshot(&self) -> ConvertState {
+        self.state
+            .lock()
+            .map(|state| state.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Starts a conversion on a background thread with its own SQLite connection.
+pub fn start(
+    workspace: Workspace,
+    book_id: Id,
+    voice: Option<String>,
+    speed: f32,
+    force: bool,
+) -> ConvertHandle {
+    let state = Arc::new(Mutex::new(ConvertState {
+        running: true,
+        message: "starting".to_owned(),
+        ..ConvertState::default()
+    }));
+    let cancel = Arc::new(AtomicBool::new(false));
+    let thread_state = Arc::clone(&state);
+    let thread_cancel = Arc::clone(&cancel);
+    std::thread::spawn(move || {
+        let result = run_conversion(
+            &workspace,
+            &book_id,
+            voice,
+            speed,
+            force,
+            &thread_cancel,
+            &thread_state,
+        );
+        if let Ok(mut state) = thread_state.lock() {
+            state.running = false;
+            state.message = match &result {
+                Ok(outcome) => format!(
+                    "Done: {} chapters, {:.1} min in {}",
+                    outcome.chapters,
+                    outcome.duration_ms as f64 / 60_000.0,
+                    outcome.output_dir.display()
+                ),
+                Err(error) => format!("Failed: {error}"),
+            };
+            if result.is_ok() {
+                state.fraction = 1.0;
+            }
+            state.outcome = Some(result);
+        }
+    });
+    ConvertHandle { state, cancel }
+}
+
+fn run_conversion(
+    workspace: &Workspace,
+    book_id: &Id,
+    voice: Option<String>,
+    speed: f32,
+    force: bool,
+    cancel: &Arc<AtomicBool>,
+    state: &Arc<Mutex<ConvertState>>,
+) -> Result<ConvertOutcome, String> {
+    let mut store = workspace.open_store().map_err(|error| error.to_string())?;
+    let paths = PipelinePaths {
+        voices_dir: workspace.voices_dir(),
+        output_dir: workspace.output_dir(),
+        temp_dir: workspace.temp_dir(),
+    };
+    let request = ConvertRequest {
+        book_id: book_id.clone(),
+        voice,
+        speed,
+        output_dir: None,
+        bitrate: None,
+        keep_temp: false,
+        force,
+        cancel: Some(Arc::clone(cancel)),
+    };
+    let progress_state = Arc::clone(state);
+    let mut on_progress = move |progress: Progress| {
+        if let Ok(mut state) = progress_state.lock() {
+            match progress {
+                Progress::Started {
+                    title,
+                    voice,
+                    output_dir,
+                } => {
+                    state.message = format!("Converting {title} with {voice}");
+                    state.fraction = 0.0;
+                    state.output_dir = Some(output_dir);
+                }
+                Progress::Chapter {
+                    position,
+                    total,
+                    title,
+                    reused,
+                    ..
+                } => {
+                    state.fraction = position as f32 / total.max(1) as f32;
+                    state.message = format!(
+                        "chapter {position}/{total}: {title}{}",
+                        if reused { " (reused)" } else { "" }
+                    );
+                }
+            }
+        }
+    };
+    let summary = convert(&mut store, &paths, &request, &mut on_progress).map_err(|error| {
+        if matches!(error, CoreError::Cancelled) {
+            "cancelled".to_owned()
+        } else {
+            error.to_string()
+        }
+    })?;
+    Ok(ConvertOutcome {
+        duration_ms: summary.marks.duration_ms,
+        chapters: summary.marks.chapters.len(),
+        output_dir: summary.output_dir,
+    })
+}

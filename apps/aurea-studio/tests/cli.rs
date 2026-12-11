@@ -153,10 +153,11 @@ fn import_convert_resume_and_delete() {
     let voice = make_voice(directory.path());
     let epub = Fixture::write(directory.path());
 
-    // Without arguments the CLI explains that the UI is not ready.
-    let plain = cli(&data_dir, &bin, &[]);
-    assert_eq!(plain.code, 2);
-    assert!(plain.stderr.contains("M4"));
+    // The command surface stays discoverable.
+    let help = cli(&data_dir, &bin, &["--help"]);
+    assert_eq!(help.code, 0, "stderr: {}", help.stderr);
+    assert!(help.stdout.contains("convert"));
+    assert!(help.stdout.contains("mcp"));
 
     // Import.
     let imported = cli(

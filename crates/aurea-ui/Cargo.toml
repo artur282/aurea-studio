@@ -1,0 +1,18 @@
+[package]
+name = "aurea-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Desktop workshop UI for Aurea Studio"
+
+[dependencies]
+aurea-core = { path = "../aurea-core" }
+aurea-pipeline = { path = "../aurea-pipeline" }
+aurea-tts = { path = "../aurea-tts" }
+eframe = "0.38"
+
+[dev-dependencies]
+aurea-store = { path = "../aurea-store" }
+tempfile = "3.27.0"
