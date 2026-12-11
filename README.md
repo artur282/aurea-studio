@@ -6,7 +6,7 @@ Prepara tus audiolibros en el escritorio, con voces locales y sin nube, y pásal
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Status: M1–M3](https://img.shields.io/badge/status-M1%E2%80%93M3%20%C2%B7%20CLI-yellow)](ROADMAP.md)
 
-> **Status: M1–M4 implemented, plus the M7 MCP tool set.** EPUB import, the SQLite library, the Piper/FFmpeg pipeline, sentence marks, resumable conversion, a desktop workshop (egui/eframe) and an MCP stdio server work and are covered by 80 tests. The GPUI shell was rejected after the G4 probe (ADR 0004). Voices/settings UI refinements and LAN export (M5), PDF import (M6), MCP AI helpers and packaging (M8) are **not implemented yet**. There is no release, demo video or published metric.
+> **Status: M1–M4 implemented with real Piper, plus the M7 MCP tool set.** EPUB import, the SQLite library, app-managed Piper and voice downloads, the Piper/FFmpeg pipeline, sentence marks, resumable conversion, a desktop workshop (egui/eframe) and an MCP stdio server work and are covered by tests. Real end-to-end: the app downloaded Piper 1.2.0 and a Spanish voice, converted a book and produced a valid Ogg/Opus plus marks. The GPUI shell was rejected after the G4 probe (ADR 0004). LAN export (M5), PDF import (M6), MCP AI helpers and packaging (M8) are **not implemented yet**. There is no release, demo video or published metric.
 
 ## Why Aurea Studio
 
@@ -22,7 +22,8 @@ The first target is Linux with a pure-Rust GPUI interface. The core is built so 
 - `aurea-store`: SQLite (bundled) migrations for the plan schema, books/chapters/sentences, voices, jobs and `job_chapters`, settings, cascade deletes and crash recovery (`running` jobs become `paused`).
 - `aurea-tts`: Piper subprocess with `--length_scale = 1 / speed`, FFmpeg Ogg/Opus encoding, real WAV frame durations, sentence marks, atomic output, cancellation and temp cleanup, voice folder inspection and local installation.
 - `aurea-pipeline`: one service layer (import, voice installation, conversion with job selection, resume cache, progress, assembly and metadata) shared by the CLI, the desktop UI and MCP.
-- `aurea-ui`: egui/eframe desktop shell with library, import, convert with live progress and cancel, voices and jobs.
+- `aurea-voices`: public voice catalog (Hugging Face), MD5-verified voice downloads and the app-managed Piper runtime download.
+- `aurea-ui`: egui/eframe desktop shell with library, import, convert with live progress and cancel, a voice catalog with in-app downloads, voices and jobs.
 - `aurea-mcp`: MCP stdio server with `list_books`, `list_voices`, `job_status` (read) and `convert_book` (`--allow-write`), built on `mcp-kit`.
 - CLI: `import`, `library list|show|delete`, `voices list|install`, `convert` (resume, `--force`, `--keep-temp`, `--json`, `--quiet`), `jobs list|status`, `mcp`, plus the Phase 0 provider commands (`providers`, `models`, `chat`, `version`).
 - AI core: provider types, async provider trait, registry, JSON config, built-in catalog, secret-store trait and OpenAI-compatible, Anthropic, Gemini and mock adapters.
@@ -37,8 +38,10 @@ The first target is Linux with a pure-Rust GPUI interface. The core is built so 
 
     cargo run -q -p aurea-studio -- import ~/Books/book.epub --json
     cargo run -q -p aurea-studio -- library list
-    cargo run -q -p aurea-studio -- voices install ~/piper-voices/es_ES-sharvard-medium
-    cargo run -q -p aurea-studio -- convert <book-id> --voice es_ES-sharvard-medium
+    cargo run -q -p aurea-studio -- piper install          # app-managed Piper runtime
+    cargo run -q -p aurea-studio -- voices catalog --language es
+    cargo run -q -p aurea-studio -- voices download es_ES-carlfm-x_low
+    cargo run -q -p aurea-studio -- convert <book-id> --voice es_ES-carlfm-x_low
     cargo run -q -p aurea-studio -- jobs status <job-id>
     cargo run -q -p aurea-studio -- mcp --allow-write   # MCP over stdio
     cargo run -q -p aurea-studio -- ui                  # desktop shell (or no subcommand)
@@ -47,8 +50,10 @@ The data root is `~/AureaStudio` (override with `--data-dir` or `AUREA_STUDIO_HO
 
     ~/AureaStudio/
       library.db
+      bin/piper/piper          # app-managed Piper runtime
       library/<book-id>/source.epub
       library/<book-id>/cover.jpg
+      voices/catalog.json
       voices/<voice-id>/voice.onnx
       voices/<voice-id>/voice.onnx.json
       output/<book-slug>/book.opus
@@ -131,9 +136,8 @@ Rules: `aurea-core` has no UI and no I/O beyond the filesystem types it stores; 
 - GNU Make
 - A graphical session for the desktop shell (X11 or Wayland)
 - FFmpeg with `libopus` for conversion
-- The `piper` binary and a local voice package (ONNX model + JSON config)
 
-No network is needed at runtime. Real audio tests run only with `AUREA_AUDIO_TESTS=1`.
+Piper and the voices are downloaded by the app (`aurea-studio piper install`, `voices download`). Network access happens only for those explicit commands or the matching UI buttons. Real audio tests run only with `AUREA_AUDIO_TESTS=1`; network catalog tests with `AUREA_NETWORK_TESTS=1`.
 
 ## Development
 
@@ -160,9 +164,10 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the issue-first workflow and commit
 
 - The desktop UI is a thin egui/eframe shell (`aurea-studio ui`): library, import, convert with progress, voices and jobs. GPUI was rejected after the G4 probe; see ADR 0004. The shell has no automated UI test and its visual QA is manual.
 - MCP `convert_book` blocks the stdio server while it runs (local, single-user v1).
-- Real Piper synthesis is not verified on this machine: `piper` and voice packages are not installed. The pipeline is covered with a fake synthesizer and real FFmpeg Opus encoding (`AUREA_AUDIO_TESTS=1`).
+- Real Piper synthesis is verified: Piper 1.2.0 and `es_ES-carlfm-x_low` were downloaded by the app and produced a 9.8 s Ogg/Opus book with sentence marks. The UI click-through is still manual.
 - PDF import, LAN/USB export, MCP tools, AI helpers and packaging are specified, not built.
-- The marks schema follows the plan; direct Áurea camelCase sidecars are pending in M5.
+- The marks schema follows the plan; direct Áurea camelCase sidecars and LAN/USB export are pending in M5.
+- Only Linux Piper assets are mapped (x86_64, aarch64, armv7l); macOS/Windows downloads are not wired yet.
 - The provider catalog is a starting point, not a live model registry.
 
 ## License

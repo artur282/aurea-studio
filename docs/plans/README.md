@@ -12,7 +12,7 @@ This directory contains the complete plan for this product and the shared platfo
 
 ## Status
 
-Phase 0 (shared platform core), milestones M1–M3 (EPUB import, SQLite library, Piper/FFmpeg pipeline, sentence marks and CLI conversion with resume) and the M7 MCP tool set (shared pipeline plus `list_books`, `list_voices`, `job_status`, `convert_book`) are implemented in this repository. The desktop shell (M4) ships with egui/eframe after rejecting GPUI in the G4 probe (ADR 0004); PDF, LAN export, MCP AI helpers and packaging are not built yet. See the root `README.md`, `ROADMAP.md` and `docs/decisions/0002-m1-m3-implementation.md` for the honest current state.
+Phase 0 (shared platform core), milestones M1–M3 (EPUB import, SQLite library, Piper/FFmpeg pipeline, sentence marks and CLI conversion with resume) and the M7 MCP tool set (shared pipeline plus `list_books`, `list_voices`, `job_status`, `convert_book`) are implemented in this repository. The desktop shell (M4) ships with egui/eframe after rejecting GPUI in the G4 probe (ADR 0004); app-managed Piper and voice downloads are implemented (ADR 0005). PDF, LAN export, MCP AI helpers and packaging are not built yet. See the root `README.md`, `ROADMAP.md` and `docs/decisions/0002-m1-m3-implementation.md` for the honest current state.
 
 ## How to use it
 
