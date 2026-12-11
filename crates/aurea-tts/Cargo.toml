@@ -9,6 +9,7 @@ description = "Piper synthesis and FFmpeg encoding for Aurea Studio"
 
 [dependencies]
 aurea-core = { path = "../aurea-core" }
+serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 

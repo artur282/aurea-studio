@@ -152,6 +152,7 @@ name = "aurea-tts"
 version = "0.1.0"
 dependencies = [
  "aurea-core",
+ "serde",
  "serde_json",
  "tempfile",
  "tracing",
