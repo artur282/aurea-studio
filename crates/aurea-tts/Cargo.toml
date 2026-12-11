@@ -1,0 +1,16 @@
+[package]
+name = "aurea-tts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Piper synthesis and FFmpeg encoding for Aurea Studio"
+
+[dependencies]
+aurea-core = { path = "../aurea-core" }
+serde_json.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile = "3.27.0"

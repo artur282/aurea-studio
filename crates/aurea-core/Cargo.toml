@@ -1,0 +1,15 @@
+[package]
+name = "aurea-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Domain model, text processing and job state machine for Aurea Studio"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+time = { version = "0.3", features = ["formatting", "parsing"] }
+uuid = { version = "1.29.3", features = ["v7", "serde"] }

@@ -1,0 +1,17 @@
+[package]
+name = "aurea-store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "SQLite library for Aurea Studio"
+
+[dependencies]
+aurea-core = { path = "../aurea-core" }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+serde_json.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile = "3.27.0"

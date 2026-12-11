@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/ai-core", "crates/mcp-kit", "apps/aurea-studio"]
+members = ["crates/ai-core", "crates/mcp-kit", "apps/aurea-studio", "crates/aurea-core", "crates/aurea-import", "crates/aurea-store", "crates/aurea-tts"]
 
 [workspace.package]
 version = "0.1.0"
@@ -18,5 +18,4 @@ serde_json = "1"
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 wiremock = "0.6"
