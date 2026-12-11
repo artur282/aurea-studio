@@ -8,7 +8,12 @@ use aurea_core::{Book, CoreError, Job};
 use aurea_pipeline::Workspace;
 use aurea_tts::VoiceInfo;
 
+use aurea_voices::{CatalogEntry, VoiceCatalog};
+
 use crate::convert::{start, ConvertHandle};
+use crate::downloads::{
+    start_catalog, start_piper_install, start_voice_download, TaskHandle, TaskOutcome,
+};
 use crate::model::UiModel;
 
 /// Opens the desktop window. Blocks until the window closes.
@@ -47,6 +52,11 @@ enum Action {
     },
     Cancel,
     OpenOutput(PathBuf),
+    LoadCatalog {
+        refresh: bool,
+    },
+    DownloadVoice(CatalogEntry),
+    InstallPiper,
 }
 
 struct StudioApp {
@@ -60,6 +70,10 @@ struct StudioApp {
     overwrite: bool,
     convert: Option<ConvertHandle>,
     conversion_reported: bool,
+    catalog: Option<VoiceCatalog>,
+    catalog_task: Option<TaskHandle>,
+    catalog_search: String,
+    catalog_reported: bool,
 }
 
 impl StudioApp {
@@ -79,6 +93,10 @@ impl StudioApp {
             overwrite: false,
             convert: None,
             conversion_reported: false,
+            catalog: None,
+            catalog_task: None,
+            catalog_search: String::new(),
+            catalog_reported: false,
         }
     }
 
@@ -153,6 +171,26 @@ impl StudioApp {
                     self.model.status = format!("Cannot open {}: {error}", path.display());
                 }
             }
+            Action::LoadCatalog { refresh } => {
+                if self.catalog_task.is_none() {
+                    self.catalog_reported = false;
+                    self.catalog_task = Some(start_catalog(self.model.workspace.clone(), refresh));
+                }
+            }
+            Action::DownloadVoice(entry) => {
+                if self.catalog_task.is_none() {
+                    self.catalog_reported = false;
+                    self.catalog_task =
+                        Some(start_voice_download(self.model.workspace.clone(), entry));
+                }
+            }
+            Action::InstallPiper => {
+                if self.catalog_task.is_none() {
+                    self.catalog_reported = false;
+                    self.catalog_task =
+                        Some(start_piper_install(self.model.workspace.clone(), false));
+                }
+            }
         }
     }
 
@@ -172,6 +210,43 @@ impl StudioApp {
                 }
             }
         }
+    }
+
+    fn poll_tasks(&mut self, context: &egui::Context) {
+        let Some(handle) = &self.catalog_task else {
+            return;
+        };
+        let state = handle.snapshot();
+        if state.running {
+            context.request_repaint_after(Duration::from_millis(250));
+            return;
+        }
+        if self.catalog_reported {
+            return;
+        }
+        self.catalog_reported = true;
+        match state.outcome {
+            Some(Ok(TaskOutcome::Catalog(catalog))) => {
+                self.model.status = format!("Catalog loaded: {} voices", catalog.entries.len());
+                self.catalog = Some(catalog);
+            }
+            Some(Ok(TaskOutcome::Voice(voice))) => {
+                self.model.status = format!(
+                    "Downloaded {} ({} · {})",
+                    voice.id, voice.language, voice.quality
+                );
+                self.voice_index = 0;
+                if let Err(error) = self.model.refresh() {
+                    self.model.status = error.to_string();
+                }
+            }
+            Some(Ok(TaskOutcome::Piper(binary))) => {
+                self.model.status = format!("Piper installed at {}", binary.display());
+            }
+            Some(Err(error)) => self.model.status = error,
+            None => {}
+        }
+        self.catalog_task = None;
     }
 
     fn header(&mut self, ui: &mut egui::Ui) {
@@ -353,27 +428,102 @@ impl StudioApp {
     }
 
     fn voices(&mut self, ui: &mut egui::Ui) {
-        let voices = self.model.voices.clone();
+        let mut action: Option<Action> = None;
+        let installed = self.model.voices.clone();
+        let piper = aurea_voices::resolve_piper(&self.model.workspace.bin_dir());
+        let task = self.catalog_task.as_ref().map(|handle| handle.snapshot());
+
         ui.heading("Voices");
-        ui.label("Local Piper voices in the workspace voices folder.");
-        ui.separator();
         ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.voice_path)
-                    .hint_text("/path/to/voice-folder")
-                    .desired_width(430.0),
-            );
-            if ui.button("Install folder").clicked() {
-                self.apply(Action::InstallVoice(PathBuf::from(self.voice_path.trim())));
+            match &piper {
+                Ok(path) => {
+                    ui.label(
+                        RichText::new(format!("Piper: {}", path.display()))
+                            .small()
+                            .color(Color32::GRAY),
+                    );
+                }
+                Err(_) => {
+                    ui.label(
+                        RichText::new("Piper runtime: not installed")
+                            .small()
+                            .color(Color32::YELLOW),
+                    );
+                }
+            };
+            let idle = task.as_ref().is_none_or(|task| !task.running);
+            if ui
+                .add_enabled(idle, egui::Button::new("Install Piper runtime"))
+                .clicked()
+            {
+                action = Some(Action::InstallPiper);
             }
         });
-        ui.separator();
-        if voices.is_empty() {
-            ui.label(
-                "No voices installed. A voice folder contains voice.onnx and its JSON config.",
-            );
+        if let Some(task) = &task {
+            if task.running {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.add(egui::ProgressBar::new(task.fraction).show_percentage());
+                });
+                ui.label(RichText::new(&task.message).small());
+            }
         }
-        for voice in &voices {
+
+        ui.separator();
+        ui.heading("Catalog");
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.catalog_search)
+                    .hint_text("search: es, medium, davefx…")
+                    .desired_width(320.0),
+            );
+            if ui.button("Load catalog").clicked() {
+                action = Some(Action::LoadCatalog { refresh: false });
+            }
+            if ui.button("Refresh").clicked() {
+                action = Some(Action::LoadCatalog { refresh: true });
+            }
+        });
+        if let Some(catalog) = &self.catalog {
+            let results = catalog.search(&self.catalog_search);
+            ui.label(RichText::new(format!("{} voices match", results.len())).small());
+            let running = task.as_ref().is_some_and(|task| task.running);
+            egui::ScrollArea::vertical()
+                .max_height(260.0)
+                .show(ui, |ui| {
+                    for entry in results.iter().take(80) {
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add_enabled(!running, egui::Button::new("Download"))
+                                .clicked()
+                            {
+                                action = Some(Action::DownloadVoice((*entry).clone()));
+                            }
+                            ui.label(RichText::new(&entry.key).monospace());
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} · {} · {:.1} MB",
+                                    entry.language.code,
+                                    entry.quality,
+                                    entry.total_size() as f64 / 1_000_000.0
+                                ))
+                                .small()
+                                .color(Color32::GRAY),
+                            );
+                        });
+                        ui.add_space(2.0);
+                    }
+                });
+        } else {
+            ui.label("Load the catalog to download voices from the public Piper repository.");
+        }
+
+        ui.separator();
+        ui.heading("Installed");
+        if installed.is_empty() {
+            ui.label("No voices installed yet.");
+        }
+        for voice in &installed {
             ui.label(
                 RichText::new(format!(
                     "{} · {} · {} · {} Hz",
@@ -381,6 +531,22 @@ impl StudioApp {
                 ))
                 .monospace(),
             );
+        }
+
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.voice_path)
+                    .hint_text("/path/to/voice-folder")
+                    .desired_width(430.0),
+            );
+            if ui.button("Install local folder").clicked() {
+                action = Some(Action::InstallVoice(PathBuf::from(self.voice_path.trim())));
+            }
+        });
+
+        if let Some(action) = action {
+            self.apply(action);
         }
     }
 
@@ -417,6 +583,7 @@ fn job_status_color(job: &Job) -> RichText {
 impl eframe::App for StudioApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.poll_conversion(ui.ctx());
+        self.poll_tasks(ui.ctx());
         egui::Panel::top("aurea-header").show(ui, |ui| {
             self.header(ui);
         });

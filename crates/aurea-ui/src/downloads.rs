@@ -1,0 +1,115 @@
+//! Background catalog, voice download and Piper runtime tasks.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use aurea_pipeline::{record_voice, Workspace};
+use aurea_tts::VoiceInfo;
+use aurea_voices::{CatalogEntry, DownloadProgress, VoiceCatalog};
+
+/// The useful payload of a finished background task.
+#[derive(Debug, Clone)]
+pub enum TaskOutcome {
+    Catalog(VoiceCatalog),
+    Voice(VoiceInfo),
+    Piper(PathBuf),
+}
+
+/// Snapshot of a background task for rendering.
+#[derive(Debug, Clone, Default)]
+pub struct TaskState {
+    pub running: bool,
+    pub fraction: f32,
+    pub message: String,
+    pub outcome: Option<Result<TaskOutcome, String>>,
+}
+
+/// Handle to a background catalog/download task.
+pub struct TaskHandle {
+    state: Arc<Mutex<TaskState>>,
+}
+
+impl TaskHandle {
+    pub fn snapshot(&self) -> TaskState {
+        self.state
+            .lock()
+            .map(|state| state.clone())
+            .unwrap_or_default()
+    }
+}
+
+pub fn start_catalog(workspace: Workspace, refresh: bool) -> TaskHandle {
+    spawn("loading the voice catalog", move |_state| {
+        let catalog = VoiceCatalog::load(&workspace.voices_dir(), refresh)
+            .map_err(|error| error.to_string())?;
+        Ok(TaskOutcome::Catalog(catalog))
+    })
+}
+
+pub fn start_voice_download(workspace: Workspace, entry: CatalogEntry) -> TaskHandle {
+    spawn("downloading voice", move |state| {
+        let mut on_progress = |progress: DownloadProgress| {
+            set_progress(&state, progress.received, progress.total, &progress.message);
+        };
+        let info = aurea_voices::download_voice(&workspace.voices_dir(), &entry, &mut on_progress)
+            .map_err(|error| error.to_string())?;
+        record_voice(&workspace, &info).map_err(|error| error.to_string())?;
+        Ok(TaskOutcome::Voice(info))
+    })
+}
+
+pub fn start_piper_install(workspace: Workspace, force: bool) -> TaskHandle {
+    spawn("downloading the Piper runtime", move |state| {
+        let mut on_progress = |progress: DownloadProgress| {
+            set_progress(&state, progress.received, progress.total, &progress.message);
+        };
+        let binary = aurea_voices::install_piper(&workspace.bin_dir(), force, &mut on_progress)
+            .map_err(|error| error.to_string())?;
+        Ok(TaskOutcome::Piper(binary))
+    })
+}
+
+fn spawn<F>(initial: &str, work: F) -> TaskHandle
+where
+    F: FnOnce(Arc<Mutex<TaskState>>) -> Result<TaskOutcome, String> + Send + 'static,
+{
+    let state = Arc::new(Mutex::new(TaskState {
+        running: true,
+        message: initial.to_owned(),
+        ..TaskState::default()
+    }));
+    let thread_state = Arc::clone(&state);
+    std::thread::spawn(move || {
+        let result = work(Arc::clone(&thread_state));
+        if let Ok(mut state) = thread_state.lock() {
+            state.running = false;
+            if result.is_ok() {
+                state.fraction = 1.0;
+                state.message = "Done".to_owned();
+            } else {
+                state.message = match &result {
+                    Ok(_) => "Done".to_owned(),
+                    Err(error) => format!("Failed: {error}"),
+                };
+            }
+            state.outcome = Some(result);
+        }
+    });
+    TaskHandle { state }
+}
+
+fn set_progress(state: &Arc<Mutex<TaskState>>, received: u64, total: u64, message: &str) {
+    if let Ok(mut state) = state.lock() {
+        state.fraction = if total == 0 {
+            0.0
+        } else {
+            received as f32 / total as f32
+        };
+        state.message = format!(
+            "{}: {:.1} / {:.1} MB",
+            message,
+            received as f64 / 1_000_000.0,
+            total as f64 / 1_000_000.0
+        );
+    }
+}

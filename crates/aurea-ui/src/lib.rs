@@ -5,8 +5,12 @@
 
 mod app;
 mod convert;
+mod downloads;
 mod model;
 
 pub use app::run;
 pub use convert::{start, ConvertHandle, ConvertOutcome, ConvertState};
+pub use downloads::{
+    start_catalog, start_piper_install, start_voice_download, TaskHandle, TaskOutcome, TaskState,
+};
 pub use model::UiModel;
