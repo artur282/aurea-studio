@@ -1,14 +1,108 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
+//! EPUB import for Aurea Studio.
+//!
+//! The importer reads the EPUB container, package document and spine, extracts
+//! plain-text paragraphs in reading order and computes a stable content hash so
+//! the library can detect duplicates. PDF import arrives in M6.
+
+mod epub;
+mod xhtml;
+mod xml;
+
+use std::path::Path;
+
+use aurea_core::{CoreError, ImportedBook};
+use sha2::{Digest, Sha256};
+
+/// Import limits and metadata hints.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportOptions {
+    /// Maximum accepted source size in bytes.
+    pub max_bytes: u64,
+    /// Language to use when the file declares none.
+    pub language_hint: Option<String>,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
+impl Default for ImportOptions {
+    fn default() -> Self {
+        Self {
+            max_bytes: 512 * 1024 * 1024,
+            language_hint: None,
+        }
     }
+}
+
+impl ImportOptions {
+    pub fn with_max_bytes(max_bytes: u64) -> Self {
+        Self {
+            max_bytes,
+            ..Self::default()
+        }
+    }
+}
+
+/// Imports a book, dispatching on the file extension.
+pub fn import(path: &Path) -> Result<ImportedBook, CoreError> {
+    import_with(path, &ImportOptions::default())
+}
+
+/// Imports a book with explicit limits and hints.
+pub fn import_with(path: &Path, options: &ImportOptions) -> Result<ImportedBook, CoreError> {
+    let metadata = std::fs::metadata(path).map_err(|error| {
+        CoreError::InvalidInput(format!("cannot open {}: {error}", path.display()))
+    })?;
+    if !metadata.is_file() {
+        return Err(CoreError::InvalidInput(format!(
+            "{} is not a file",
+            path.display()
+        )));
+    }
+    if metadata.len() > options.max_bytes {
+        return Err(CoreError::InvalidInput(format!(
+            "{} is larger than the {} MiB limit",
+            path.display(),
+            options.max_bytes / (1024 * 1024)
+        )));
+    }
+    let extension = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    match extension.as_str() {
+        "epub" => epub::import(path, options),
+        "pdf" => Err(CoreError::UnsupportedFormat(
+            "PDF import arrives in M6".to_owned(),
+        )),
+        other => Err(CoreError::UnsupportedFormat(format!(
+            "{other}: unsupported format (EPUB is the only supported input)"
+        ))),
+    }
+}
+
+/// Imports an EPUB with default options.
+pub fn import_epub(path: &Path) -> Result<ImportedBook, CoreError> {
+    import(path)
+}
+
+/// SHA-256 of the whole file, lowercase hex.
+pub fn content_hash(path: &Path) -> Result<String, CoreError> {
+    let bytes = std::fs::read(path).map_err(|error| {
+        CoreError::InvalidInput(format!("cannot read {}: {error}", path.display()))
+    })?;
+    Ok(sha256_hex(&bytes))
+}
+
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut output = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        use std::fmt::Write as _;
+        let _ = write!(output, "{byte:02x}");
+    }
+    output
+}
+
+pub(crate) fn utf8(bytes: &[u8]) -> String {
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    String::from_utf8_lossy(bytes).into_owned()
 }
