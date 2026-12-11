@@ -24,18 +24,35 @@ use std::path::PathBuf;
 
 use aurea_core::CoreError;
 
-/// Best-effort version string of a tool, first line of `--version`.
+/// Best-effort version string of a tool.
+///
+/// Tries `--version` and then `-version` (FFmpeg uses the latter) and reads
+/// stdout, falling back to stderr.
 pub fn binary_version(path: &std::path::Path) -> Option<String> {
-    let output = std::process::Command::new(path)
-        .arg("--version")
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
+    for flag in ["--version", "-version"] {
+        let Ok(output) = std::process::Command::new(path).arg(flag).output() else {
+            continue;
+        };
+        if !output.status.success() {
+            continue;
+        }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let text = if stdout.trim().is_empty() {
+            stderr
+        } else {
+            stdout
+        };
+        if let Some(first) = text
+            .lines()
+            .next()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+        {
+            return Some(first.to_owned());
+        }
     }
-    let text = String::from_utf8_lossy(&output.stdout);
-    let first = text.lines().next().unwrap_or("").trim();
-    (!first.is_empty()).then(|| first.to_owned())
+    None
 }
 
 /// Looks up an executable in `PATH`.

@@ -66,6 +66,8 @@ impl Encoder for FfmpegEncoder {
             self.bitrate.clone().into(),
             "-ac".into(),
             "1".into(),
+            "-f".into(),
+            "opus".into(),
             output.into(),
         ];
         self.run(args)
@@ -101,6 +103,8 @@ impl Encoder for FfmpegEncoder {
             self.bitrate.clone().into(),
             "-ac".into(),
             "1".into(),
+            "-f".into(),
+            "opus".into(),
             output.into(),
         ];
         let result = self.run(args);

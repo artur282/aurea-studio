@@ -392,7 +392,7 @@ fn real_ffmpeg_smoke_when_enabled() {
     let directory = tempfile::tempdir().unwrap();
     let input = directory.path().join("sentence.wav");
     write_wav(&input, 300);
-    let output = directory.path().join("sentence.opus");
+    let output = directory.path().join("sentence.opus.tmp");
     encoder.encode_file(&input, &output).unwrap();
     assert!(std::fs::metadata(&output).unwrap().len() > 0);
 }
