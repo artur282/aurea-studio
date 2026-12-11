@@ -9,6 +9,7 @@ description = "Book conversion pipeline shared by the CLI, the desktop UI and MC
 
 [dependencies]
 aurea-core = { path = "../aurea-core" }
+aurea-import = { path = "../aurea-import" }
 aurea-store = { path = "../aurea-store" }
 aurea-tts = { path = "../aurea-tts" }
 serde_json.workspace = true

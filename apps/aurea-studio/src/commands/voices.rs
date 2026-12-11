@@ -1,13 +1,12 @@
 use std::path::Path;
 
-use aurea_core::{now_rfc3339, CoreError, Voice};
+use aurea_core::CoreError;
+use aurea_pipeline::{install_voice, list_voices, Workspace};
 use serde_json::json;
-
-use crate::workspace::Workspace;
 
 /// Lists installed Piper voices from the voices folder.
 pub fn list(workspace: &Workspace, as_json: bool) -> Result<(), CoreError> {
-    let voices = aurea_tts::list_voices(&workspace.voices_dir())?;
+    let voices = list_voices(workspace)?;
     if as_json {
         let rows: Vec<_> = voices
             .iter()
@@ -47,18 +46,7 @@ pub fn list(workspace: &Workspace, as_json: bool) -> Result<(), CoreError> {
 
 /// Installs a local voice folder into the voices directory.
 pub fn install(workspace: &Workspace, source: &Path, as_json: bool) -> Result<(), CoreError> {
-    std::fs::create_dir_all(workspace.voices_dir())?;
-    let info = aurea_tts::install_voice(source, &workspace.voices_dir())?;
-    let mut store = workspace.open_store()?;
-    store.upsert_voice(&Voice {
-        id: info.id.clone(),
-        name: info.name.clone(),
-        language: info.language.clone(),
-        quality: info.quality.clone(),
-        path: info.path.clone(),
-        sample_rate: info.sample_rate,
-        installed_at: now_rfc3339(),
-    })?;
+    let info = install_voice(workspace, source)?;
     if as_json {
         println!(
             "{}",

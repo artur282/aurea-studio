@@ -5,6 +5,12 @@
 //! and job state transitions. Callers only provide paths and a progress
 //! callback; they never touch the chapter cache.
 
+pub mod services;
+pub mod workspace;
+
+pub use services::{import_book, install_voice, list_voices, ImportStatus, ImportSummary};
+pub use workspace::Workspace;
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;

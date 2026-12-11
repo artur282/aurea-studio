@@ -1,5 +1,4 @@
 mod commands;
-mod workspace;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -10,7 +9,7 @@ use aurea_core::CoreError;
 use clap::{Parser, Subcommand};
 use serde_json::json;
 
-use crate::workspace::Workspace;
+use aurea_pipeline::Workspace;
 
 #[derive(Parser)]
 #[command(
@@ -231,18 +230,16 @@ async fn run(cli: Cli) -> Result<(), CliError> {
         config: config_path,
         command,
     } = cli;
-    let Some(command) = command else {
-        return Err(CoreError::InvalidInput(
-            "the desktop UI arrives in M4; use import, library, voices or convert".to_owned(),
-        )
-        .into());
-    };
     let workspace = Workspace::new(data_dir)?;
+    let Some(command) = command else {
+        aurea_ui::run(workspace)?;
+        return Ok(());
+    };
     match command {
-        Command::Ui => Err(CoreError::InvalidInput(
-            "the desktop UI arrives in M4; use import, library, voices or convert".to_owned(),
-        )
-        .into()),
+        Command::Ui => {
+            aurea_ui::run(workspace)?;
+            Ok(())
+        }
         Command::Import { path, json } => {
             commands::import::run(&workspace, &path, json)?;
             Ok(())
