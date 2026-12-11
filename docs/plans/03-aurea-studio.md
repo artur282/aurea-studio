@@ -2,7 +2,7 @@
 
 **Status:** M1–M8 implemented for Linux. The desktop shell uses egui/eframe instead of GPUI (ADR 0004); post-v1 adds OCR for scanned PDFs (ADR 0009).
 **Working name:** Aurea Studio.
-**Platform:** pure-Rust desktop app (egui/eframe) + CLI + MCP server. Linux first, macOS later.
+**Platform:** pure-Rust desktop app (egui/eframe) + CLI + MCP server. Linux, with unsigned macOS and Windows binaries (ADR 0011).
 **One-line pitch:** “Prepara tus audiolibros en el escritorio, con voces locales y sin nube, y pásalos a Áurea.”
 **Relationship to Áurea:** Aurea Studio is the desktop companion; Áurea is the Android reader. Same output format, different jobs.
 
@@ -53,7 +53,7 @@
 - Cloud TTS.
 - OCR for scanned PDFs in v1 (shipped post-v1 through Poppler + Tesseract; ADR 0009).
 - DRM-protected EPUB.
-- Windows/macOS packaging (macOS later; Windows after GPUI support).
+- Windows/macOS packaging in v1 (shipped post-v1 as unsigned binaries without installers; ADR 0011).
 - Audiobook store or distribution.
 
 ---

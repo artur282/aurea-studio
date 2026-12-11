@@ -33,14 +33,55 @@ jobs:
           name: aurea-studio-dist
           path: dist/*
 
+  cross:
+    name: Cross-platform binary (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+          - os: macos-15
+            target: aarch64-apple-darwin
+          - os: windows-2022
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: cargo build --release -p aurea-studio
+      - name: Package (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          mkdir -p dist/package
+          cp target/release/aurea-studio dist/package/
+          tar -C dist/package -czf "dist/aurea-studio-v${version}-${{ matrix.target }}.tar.gz" aurea-studio
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME.TrimStart('v')
+          New-Item -ItemType Directory -Force dist/package | Out-Null
+          Copy-Item target/release/aurea-studio.exe dist/package/
+          Compress-Archive -Path dist/package/aurea-studio.exe -DestinationPath "dist/aurea-studio-v$version-${{ matrix.target }}.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aurea-studio-${{ matrix.target }}
+          path: dist/*
+
   publish:
     name: Publish GitHub release
-    needs: build
+    needs: [build, cross]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: aurea-studio-dist
+          pattern: aurea-studio-*
+          merge-multiple: true
           path: dist
       - uses: softprops/action-gh-release@v2
         with:

@@ -63,11 +63,34 @@ pub fn find_binary(name: &str) -> Result<PathBuf, CoreError> {
             CoreError::MissingDependency(format!("{name} is not installed or not in PATH"))
         });
     }
-    if let Some(paths) = std::env::var_os("PATH") {
-        for directory in std::env::split_paths(&paths) {
-            let path = directory.join(name);
+    let override_name = match name {
+        "ffmpeg" => Some("AUREA_FFMPEG"),
+        "piper" => Some("AUREA_PIPER"),
+        _ => None,
+    };
+    if let Some(variable) = override_name {
+        if let Some(value) = std::env::var_os(variable).filter(|value| !value.is_empty()) {
+            let path = PathBuf::from(value);
             if path.is_file() {
                 return Ok(path);
+            }
+            return Err(CoreError::MissingDependency(format!(
+                "{variable} points to {}, which is not a file",
+                path.display()
+            )));
+        }
+    }
+    #[cfg(windows)]
+    let candidates = [name.to_owned(), format!("{name}.exe")];
+    #[cfg(not(windows))]
+    let candidates = [name.to_owned()];
+    if let Some(paths) = std::env::var_os("PATH") {
+        for directory in std::env::split_paths(&paths) {
+            for candidate in &candidates {
+                let path = directory.join(candidate);
+                if path.is_file() {
+                    return Ok(path);
+                }
             }
         }
     }

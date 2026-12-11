@@ -40,6 +40,20 @@ jobs:
       - name: Release build
         run: cargo build --release -p aurea-studio
 
+  cross-check:
+    name: Cross-platform check (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-15, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Check workspace
+        run: cargo check --workspace --locked
+
   workflow-lint:
     name: Workflow YAML
     runs-on: ubuntu-24.04

@@ -1,6 +1,6 @@
 # Aurea Studio roadmap
 
-**Status: M1–M8 complete for Linux (v1.2.0).** EPUB and text-PDF import, the SQLite library, app-managed Piper and voice downloads, the Piper/FFmpeg pipeline, sentence marks, resumable conversion, an egui/eframe desktop workshop with settings and export, an MCP stdio server, OS-keyring provider keys and Debian/AppImage/tarball packaging are implemented and covered by tests.
+**Status: M1–M8 complete on Linux, macOS and Windows (v1.3.0).** EPUB and text-PDF import, the SQLite library, app-managed Piper and voice downloads, the Piper/FFmpeg pipeline, sentence marks, resumable conversion, an egui/eframe desktop workshop with settings and export, an MCP stdio server, OS-keyring provider keys and Debian/AppImage/tarball packaging are implemented and covered by tests.
 
 ## Now
 
@@ -21,17 +21,18 @@
 - [x] Post-v1: batch conversion with a language filter, a parent output folder, per-book JSON results and skip-existing bundles (issue #18).
 - [x] Post-v1: explicit update check against GitHub releases; it reports the URL and never downloads or installs (issue #19).
 - [x] Post-v1: peak waveform preview generated from `book.opus` with FFmpeg, cached beside the bundle, exposed through the CLI and drawn in the desktop book detail (issue #20; ADR 0010).
+- [x] Post-v1: unsigned macOS (Intel and Apple Silicon) and Windows binaries, native keyrings, cross-platform Piper assets and CI compile checks (ADR 0011).
+- [x] Post-v1: FFmpeg packaging decision: keep it external and allow `AUREA_FFMPEG` overrides instead of bundling GPL builds (ADR 0012).
 
 ## Next
 
-- [ ] macOS and Windows builds, keyrings and Piper assets.
-- [ ] Bundled FFmpeg and a static/musl build for older distributions.
 - [ ] Direct Áurea camelCase sidecar interop.
 
 ## Known gaps
 
 - The release artifacts target Ubuntu 24.04 (the CI runner glibc floor); older distributions need a source build.
-- FFmpeg remains a system dependency.
+- FFmpeg remains a system dependency; a static build can be selected with `AUREA_FFMPEG`.
+- macOS and Windows binaries are unsigned and have no native installer or notarization.
 - The update check is manual and report-only; there is no automatic download or installation.
 - MCP `convert_book` blocks the stdio server while it runs; acceptable for a local single-user server in v1.
 - PDF imports the text layer; OCR covers PDFs with no text layer at all. Mixed PDFs keep their text pages and skip image-only pages. Complex layouts may need manual chapter review.
@@ -40,8 +41,7 @@
 
 ## Later
 
-- [ ] macOS and Windows builds.
-- [ ] Bundled Piper voices and FFmpeg.
+- [ ] Signed macOS/Windows installers and bundled Piper voices.
 
 ## Out of scope for v1
 

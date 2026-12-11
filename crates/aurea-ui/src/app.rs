@@ -97,6 +97,25 @@ struct StudioApp {
     applied_scale: f32,
 }
 
+fn open_path(path: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open").arg(path).spawn()?;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", ""])
+            .arg(path)
+            .spawn()?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open").arg(path).spawn()?;
+    }
+    Ok(())
+}
+
 impl StudioApp {
     fn new(workspace: Workspace) -> Self {
         let mut model = UiModel::new(workspace);
@@ -218,7 +237,7 @@ impl StudioApp {
                 }
             }
             Action::OpenOutput(path) => {
-                if let Err(error) = std::process::Command::new("xdg-open").arg(&path).spawn() {
+                if let Err(error) = open_path(&path) {
                     self.model.status = format!("Cannot open {}: {error}", path.display());
                 }
             }

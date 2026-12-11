@@ -15,6 +15,7 @@ use aurea_tts::{inspect_voice, VoiceInfo};
 use flate2::read::GzDecoder;
 use md5::{Digest, Md5};
 use serde::{Deserialize, Serialize};
+use zip::ZipArchive;
 
 /// Piper release used for the managed runtime.
 pub const PIPER_RELEASE: &str = "2023.11.14-2";
@@ -331,7 +332,7 @@ pub fn install_piper(
     force: bool,
     progress: &mut dyn FnMut(DownloadProgress),
 ) -> Result<PathBuf, CoreError> {
-    let binary = bin_root.join("piper").join("piper");
+    let binary = bin_root.join("piper").join(piper_binary_name());
     if binary.is_file() && !force {
         return Ok(binary);
     }
@@ -339,7 +340,11 @@ pub fn install_piper(
     let staging = bin_root.join(".piper-staging");
     let _ = std::fs::remove_dir_all(&staging);
     std::fs::create_dir_all(&staging)?;
-    let archive = staging.join("piper.tar.gz");
+    let archive = staging.join(if url.ends_with(".zip") {
+        "piper.zip"
+    } else {
+        "piper.tar.gz"
+    });
     let result = (|| -> Result<PathBuf, CoreError> {
         download_stream(&url, &archive, progress)?;
         extract_piper_archive(&archive, &staging)?;
@@ -350,7 +355,7 @@ pub fn install_piper(
         }
         std::fs::rename(&extracted, &target)
             .map_err(|error| CoreError::Io(format!("cannot publish the Piper runtime: {error}")))?;
-        let binary = target.join("piper");
+        let binary = target.join(piper_binary_name());
         if !binary.is_file() {
             return Err(CoreError::Network(
                 "the Piper archive did not contain a piper binary".to_owned(),
@@ -365,7 +370,7 @@ pub fn install_piper(
 
 /// Returns the managed Piper binary when present, otherwise the one in PATH.
 pub fn resolve_piper(bin_root: &Path) -> Result<PathBuf, CoreError> {
-    let managed = bin_root.join("piper").join("piper");
+    let managed = bin_root.join("piper").join(piper_binary_name());
     if managed.is_file() {
         return Ok(managed);
     }
@@ -377,30 +382,76 @@ pub fn resolve_piper(bin_root: &Path) -> Result<PathBuf, CoreError> {
     })
 }
 
-/// Official Piper release asset for this architecture.
+/// Official Piper release asset for this OS and architecture.
 pub fn piper_asset_url() -> Result<String, CoreError> {
-    let asset = match std::env::consts::ARCH {
-        "x86_64" => "piper_linux_x86_64.tar.gz",
-        "aarch64" => "piper_linux_aarch64.tar.gz",
-        "arm" => "piper_linux_armv7l.tar.gz",
-        other => {
-            return Err(CoreError::UnsupportedFormat(format!(
-                "no managed Piper runtime for architecture {other}"
-            )))
-        }
-    };
+    let asset = piper_asset_name(std::env::consts::OS, std::env::consts::ARCH)?;
     Ok(format!(
         "https://github.com/rhasspy/piper/releases/download/{PIPER_RELEASE}/{asset}"
     ))
 }
 
+fn piper_asset_name(os: &str, arch: &str) -> Result<&'static str, CoreError> {
+    match (os, arch) {
+        ("linux", "x86_64") => Ok("piper_linux_x86_64.tar.gz"),
+        ("linux", "aarch64") => Ok("piper_linux_aarch64.tar.gz"),
+        ("linux", "arm") => Ok("piper_linux_armv7l.tar.gz"),
+        ("macos", "x86_64") => Ok("piper_macos_x64.tar.gz"),
+        ("macos", "aarch64") => Ok("piper_macos_aarch64.tar.gz"),
+        ("windows", "x86_64") => Ok("piper_windows_amd64.zip"),
+        _ => Err(CoreError::UnsupportedFormat(format!(
+            "no managed Piper runtime for {os}/{arch}"
+        ))),
+    }
+}
+
+fn piper_binary_name() -> &'static str {
+    if cfg!(windows) {
+        "piper.exe"
+    } else {
+        "piper"
+    }
+}
+
 fn extract_piper_archive(archive: &Path, destination: &Path) -> Result<(), CoreError> {
+    if archive
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"))
+    {
+        return extract_zip_archive(archive, destination);
+    }
     let file = std::fs::File::open(archive)
         .map_err(|error| CoreError::Io(format!("cannot open {}: {error}", archive.display())))?;
     let decoder = GzDecoder::new(file);
     let mut tar = tar::Archive::new(decoder);
     tar.unpack(destination)
         .map_err(|error| CoreError::Io(format!("cannot extract the Piper archive: {error}")))
+}
+
+fn extract_zip_archive(archive: &Path, destination: &Path) -> Result<(), CoreError> {
+    let file = std::fs::File::open(archive)
+        .map_err(|error| CoreError::Io(format!("cannot open {}: {error}", archive.display())))?;
+    let mut zip = ZipArchive::new(file)
+        .map_err(|error| CoreError::Io(format!("invalid Piper zip: {error}")))?;
+    for index in 0..zip.len() {
+        let mut entry = zip
+            .by_index(index)
+            .map_err(|error| CoreError::Io(format!("invalid Piper zip entry: {error}")))?;
+        let Some(relative) = entry.enclosed_name() else {
+            continue;
+        };
+        let output = destination.join(relative);
+        if entry.is_dir() {
+            std::fs::create_dir_all(&output)?;
+            continue;
+        }
+        if let Some(parent) = output.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let mut file = std::fs::File::create(&output)?;
+        std::io::copy(&mut entry, &mut file)?;
+    }
+    Ok(())
 }
 
 fn verify_piper(binary: &Path) -> Result<(), CoreError> {

@@ -6,9 +6,9 @@ Prepara tus audiolibros en el escritorio, con voces locales y sin nube, y pásal
 
 [![CI](https://github.com/artur282/aurea-studio/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/artur282/aurea-studio/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Status: M1–M8](https://img.shields.io/badge/status-M1%E2%80%93M8%20%C2%B7%20v1.0-brightgreen)](ROADMAP.md)
+[![Status: M1–M8](https://img.shields.io/badge/status-M1%E2%80%93M8%20%C2%B7%20v1.3-brightgreen)](ROADMAP.md)
 
-> **Status: M1–M8 complete for Linux (v1.2.0), with post-v1 OCR, batch conversion, update checks and waveform previews.** EPUB and text-PDF import, scanned-PDF OCR (optional Poppler + Tesseract), the SQLite library, app-managed Piper and voice downloads, the Piper/FFmpeg pipeline, sentence marks, resumable conversion, batch conversion, an explicit update check, a peak waveform preview, a desktop workshop (egui/eframe) with settings and export, an MCP stdio server and Debian/AppImage/tarball packaging all work and are covered by tests. Real end-to-end: the app downloaded Piper 1.2.0 and a Spanish voice, imported EPUB, text-PDF and scanned-PDF books, converted them and produced valid Ogg/Opus files plus per-sentence marks. GPUI was rejected after the G4 probe (ADR 0004). macOS and Windows remain out of scope for v1.
+> **Status: M1–M8 complete on Linux, macOS and Windows (v1.3.0), with post-v1 OCR, batch conversion, update checks and waveform previews.** EPUB and text-PDF import, scanned-PDF OCR (optional Poppler + Tesseract), the SQLite library, app-managed Piper and voice downloads, the Piper/FFmpeg pipeline, sentence marks, resumable conversion, batch conversion, an explicit update check, a peak waveform preview, a desktop workshop (egui/eframe) with settings and export, an MCP stdio server and Debian/AppImage/tarball packaging all work and are covered by tests. Real end-to-end: the app downloaded Piper 1.2.0 and a Spanish voice, imported EPUB, text-PDF and scanned-PDF books, converted them and produced valid Ogg/Opus files plus per-sentence marks. GPUI was rejected after the G4 probe (ADR 0004). The CI also builds unsigned macOS (Intel and Apple Silicon) and Windows binaries with native keyrings and app-managed Piper (ADR 0011).
 
 ## Why Aurea Studio
 
@@ -74,21 +74,33 @@ The data root is `~/AureaStudio` (override with `--data-dir` or `AUREA_STUDIO_HO
 
 `convert` resumes a paused or crashed job: completed chapters are reused from the temp cache, never re-encoded. A finished bundle is not overwritten without `--force`.
 
-## Install (Linux)
+## Install
 
-Download the artifacts from the [latest release](https://github.com/artur282/aurea-studio/releases):
+Download the artifacts from the [latest release](https://github.com/artur282/aurea-studio/releases).
+
+**Linux**
 
     # Debian/Ubuntu
-    sudo apt install ./aurea-studio_1.2.0_amd64.deb
+    sudo apt install ./aurea-studio_1.3.0_amd64.deb
 
     # AppImage (no installation)
-    chmod +x aurea-studio-1.2.0-x86_64.AppImage
-    ./aurea-studio-1.2.0-x86_64.AppImage
+    chmod +x aurea-studio-1.3.0-x86_64.AppImage
+    ./aurea-studio-1.3.0-x86_64.AppImage
 
     # Portable tarball
-    tar -xzf aurea-studio-v1.2.0-x86_64-unknown-linux-gnu.tar.gz
+    tar -xzf aurea-studio-v1.3.0-x86_64-unknown-linux-gnu.tar.gz
 
-FFmpeg is a system dependency. Piper and the voices are downloaded from inside the app (Voices tab, or `piper install` / `voices download`). The release artifacts are built on Ubuntu 24.04. There is no auto-update in v1.
+**macOS** (unsigned; Intel and Apple Silicon)
+
+    tar -xzf aurea-studio-v1.3.0-x86_64-apple-darwin.tar.gz
+    ./aurea-studio ui
+
+**Windows** (unsigned)
+
+    Expand-Archive aurea-studio-v1.3.0-x86_64-pc-windows-msvc.zip
+    .\aurea-studio.exe ui
+
+FFmpeg is a system dependency on every platform. Piper and the voices are downloaded from inside the app (Voices tab, or `piper install` / `voices download`). The Linux artifacts are built on Ubuntu 24.04; the macOS and Windows binaries are built on GitHub runners. There is no auto-update.
 
 ## Marks
 
@@ -164,12 +176,12 @@ Rules: `aurea-core` has no UI and no I/O beyond the filesystem types it stores; 
 
 - Rust stable (the toolchain file pins the stable channel)
 - GNU Make
-- A graphical session for the desktop shell (X11 or Wayland)
-- FFmpeg with `libopus` for conversion
+- A graphical session for the desktop shell: X11 or Wayland on Linux, macOS 15+, or Windows 10+
+- FFmpeg with `libopus` for conversion; set `AUREA_FFMPEG` to use a static build
 - Poppler (`pdftoppm`) and Tesseract with the desired language data only for scanned PDFs; without them text-layer PDFs still work
-- A Linux desktop with X11 or Wayland for the UI (the CLI and MCP work headless)
+- macOS: `brew install ffmpeg poppler tesseract`; Windows: install FFmpeg with `winget` or Chocolatey, and Tesseract/Poppler only for scans
 
-Piper and the voices are downloaded by the app (`aurea-studio piper install`, `voices download`). Network access happens only for those explicit commands or the matching UI buttons. Real audio tests run only with `AUREA_AUDIO_TESTS=1`; network catalog tests with `AUREA_NETWORK_TESTS=1`; OCR tests with `AUREA_OCR_TESTS=1`.
+Piper and the voices are downloaded by the app (`aurea-studio piper install`, `voices download`). The managed runtime supports Linux x86_64/aarch64/armv7l, macOS x86_64/aarch64 and Windows x86_64. Network access happens only for those explicit commands or the matching UI buttons. Real audio tests run only with `AUREA_AUDIO_TESTS=1`; network catalog tests with `AUREA_NETWORK_TESTS=1`; OCR tests with `AUREA_OCR_TESTS=1`.
 
 ## Development
 
@@ -199,8 +211,9 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the issue-first workflow and commit
 - Real Piper synthesis and PDF conversion are verified end to end with Piper 1.2.0 and `es_ES-carlfm-x_low`.
 - OCR requires Poppler and Tesseract on `PATH`; a PDF with no text layer fails with exit code 5 and an install hint when they are missing. OCR runs only when the whole PDF lacks a text layer; mixed PDFs keep their text pages and do not OCR image-only pages yet. Long OCR imports are synchronous and have no progress bar.
 - The marks schema follows the plan; direct Áurea camelCase sidecars are a future interop task. The exported bundle is the desktop contract.
-- Only Linux Piper assets are mapped (x86_64, aarch64, armv7l); macOS/Windows downloads are not wired yet.
-- The provider catalog is a starting point, not a live model registry. AI keys use the Linux kernel keyutils backend; macOS/Windows keyrings are not wired yet.
+- macOS and Windows binaries are unsigned and have no native installer, notarization or auto-update. Gatekeeper/SmartScreen warnings are expected (ADR 0011).
+- FFmpeg is not bundled; a static build can be selected with `AUREA_FFMPEG` (ADR 0012).
+- The provider catalog is a starting point, not a live model registry. AI keys use the native keyring: kernel keyutils, macOS Keychain or Windows Credential Manager.
 
 ## License
 

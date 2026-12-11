@@ -122,11 +122,20 @@ fn computes_md5_and_asset_urls() {
     let mut hasher = Md5::new();
     hasher.update(b"abc");
     assert_eq!(hex(&hasher.finalize()), "900150983cd24fb0d6963f7d28e17f72");
-    if std::env::consts::ARCH == "x86_64" {
-        assert!(piper_asset_url()
-            .unwrap()
-            .ends_with("piper_linux_x86_64.tar.gz"));
-    }
+    assert_eq!(
+        piper_asset_name("linux", "x86_64").unwrap(),
+        "piper_linux_x86_64.tar.gz"
+    );
+    assert_eq!(
+        piper_asset_name("macos", "aarch64").unwrap(),
+        "piper_macos_aarch64.tar.gz"
+    );
+    assert_eq!(
+        piper_asset_name("windows", "x86_64").unwrap(),
+        "piper_windows_amd64.zip"
+    );
+    assert!(piper_asset_name("windows", "aarch64").is_err());
+    assert!(piper_asset_url().unwrap().contains(PIPER_RELEASE));
 }
 
 #[test]
@@ -187,6 +196,27 @@ fn extracts_the_piper_archive() {
     std::fs::create_dir_all(&destination).unwrap();
     extract_piper_archive(&archive_path, &destination).unwrap();
     assert!(destination.join("piper/piper").is_file());
+}
+
+#[test]
+fn extracts_a_windows_style_piper_zip() {
+    use std::io::Write as _;
+
+    let directory = tempfile::tempdir().unwrap();
+    let archive_path = directory.path().join("piper.zip");
+    {
+        let file = std::fs::File::create(&archive_path).unwrap();
+        let mut writer = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        writer.start_file("piper/piper.exe", options).unwrap();
+        writer.write_all(b"MZ fake piper").unwrap();
+        writer.finish().unwrap();
+    }
+    let destination = directory.path().join("staging");
+    std::fs::create_dir_all(&destination).unwrap();
+    extract_piper_archive(&archive_path, &destination).unwrap();
+    assert!(destination.join("piper/piper.exe").is_file());
 }
 
 #[test]
