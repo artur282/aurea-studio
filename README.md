@@ -8,7 +8,7 @@ Prepara tus audiolibros en el escritorio, con voces locales y sin nube, y pásal
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Status: M1–M8](https://img.shields.io/badge/status-M1%E2%80%93M8%20%C2%B7%20v1.0-brightgreen)](ROADMAP.md)
 
-> **Status: M1–M8 complete for Linux (v1.0.1).** EPUB and text-PDF import, the SQLite library, app-managed Piper and voice downloads, the Piper/FFmpeg pipeline, sentence marks, resumable conversion, a desktop workshop (egui/eframe) with settings and export, an MCP stdio server and Debian/AppImage/tarball packaging all work and are covered by tests. Real end-to-end: the app downloaded Piper 1.2.0 and a Spanish voice, imported EPUB and PDF books, converted them and produced valid Ogg/Opus files plus per-sentence marks. GPUI was rejected after the G4 probe (ADR 0004). Scanned PDFs (OCR), macOS and Windows remain out of scope for v1.
+> **Status: M1–M8 complete for Linux (v1.0.1), with post-v1 OCR on main.** EPUB and text-PDF import, scanned-PDF OCR (optional Poppler + Tesseract), the SQLite library, app-managed Piper and voice downloads, the Piper/FFmpeg pipeline, sentence marks, resumable conversion, a desktop workshop (egui/eframe) with settings and export, an MCP stdio server and Debian/AppImage/tarball packaging all work and are covered by tests. Real end-to-end: the app downloaded Piper 1.2.0 and a Spanish voice, imported EPUB, text-PDF and scanned-PDF books, converted them and produced valid Ogg/Opus files plus per-sentence marks. GPUI was rejected after the G4 probe (ADR 0004). macOS and Windows remain out of scope for v1.
 
 ## Why Aurea Studio
 
@@ -20,18 +20,18 @@ The target is Linux with an egui/eframe desktop shell. The CLI, the UI and the M
 
 - A Cargo workspace with `crates/ai-core`, `crates/mcp-kit`, `crates/aurea-core`, `crates/aurea-import`, `crates/aurea-store`, `crates/aurea-tts`, `crates/aurea-pipeline`, `crates/aurea-voices`, `crates/aurea-mcp`, `crates/aurea-ui` and `apps/aurea-studio`.
 - `aurea-core`: domain model (book, chapter, sentence, voice, job), UUIDv7 ids, RFC 3339 timestamps, job state machine, marks schema with validation, deterministic text normalization and language-aware sentence splitting (protects titles, decimals, URLs, emails and dialogue).
-- `aurea-import`: EPUB container, OPF metadata, spine reading order, cover extraction, HTML-to-paragraph extraction, DRM/encryption rejection, SHA-256 content hashes and a configurable size limit. PDF imports the text layer page by page (page fallback chapters, Info metadata, encrypted files rejected, scanned PDFs reported clearly).
+- `aurea-import`: EPUB container, OPF metadata, spine reading order, cover extraction, HTML-to-paragraph extraction, DRM/encryption rejection, SHA-256 content hashes and a configurable size limit. PDF imports the text layer page by page (page fallback chapters, Info metadata, encrypted files rejected) and falls back to Poppler + Tesseract OCR when the PDF has no text layer (ADR 0009).
 - `aurea-store`: SQLite (bundled) migrations for the plan schema, books/chapters/sentences, voices, jobs and `job_chapters`, settings, cascade deletes and crash recovery (`running` jobs become `paused`).
 - `aurea-tts`: Piper subprocess with `--length_scale = 1 / speed`, FFmpeg Ogg/Opus encoding, real WAV frame durations, sentence marks, atomic output, cancellation and temp cleanup, voice folder inspection and local installation.
 - `aurea-pipeline`: one service layer (import, voice installation, conversion with job selection, resume cache, progress, assembly and metadata) shared by the CLI, the desktop UI and MCP.
 - `aurea-voices`: public voice catalog (Hugging Face), MD5-verified voice downloads and the app-managed Piper runtime download.
 - `aurea-ui`: egui/eframe desktop shell with library, EPUB/PDF import, convert with live progress and cancel, a voice catalog with in-app downloads, jobs, export and a settings screen (folders, defaults, keep-temp, theme and UI scale) persisted in SQLite.
 - `aurea-mcp`: MCP stdio server with `list_books`, `list_voices`, `job_status` (read), `convert_book` and `export_to_device` (`--allow-write`), built on `mcp-kit`.
-- CLI: `ui`, `import` (EPUB/PDF), `library list|show|delete`, `voices list|install|catalog|download`, `piper install|status`, `convert` (resume, `--force`, `--keep-temp`, `--json`, `--quiet`), `export` (folder/zip/LAN), `jobs list|status`, `mcp`, plus `providers list|test|set-key|delete-key`, `models`, `chat` and `version`.
+- CLI: `ui`, `import` (EPUB/PDF, `--ocr-language`, `--no-ocr`), `library list|show|delete`, `voices list|install|catalog|download`, `piper install|status`, `convert` (resume, `--force`, `--keep-temp`, `--json`, `--quiet`), `export` (folder/zip/LAN), `jobs list|status`, `mcp`, plus `providers list|test|set-key|delete-key`, `models`, `chat` and `version`.
 - AI core: provider types, async provider trait, registry, JSON config, built-in catalog, OS-keyring secret store (kernel keyutils on Linux) with an environment fallback, and OpenAI-compatible, Anthropic, Gemini and mock adapters. AI is optional; conversion never calls a model.
 - `mcp-kit`: tool registry with JSON Schema, read-only default, `--allow-write` guard and a JSON-RPC stdio server.
 - Packaging: `scripts/package.sh` builds the tarball, a `.deb` with desktop entry/icon/AppStream metadata, an AppImage when `APPIMAGETOOL` is available, and a CycloneDX SBOM. The tag workflow publishes all artifacts with `SHA256SUMS` (ADR 0008).
-- 98 tests; no network is required. Real audio tests are gated by `AUREA_AUDIO_TESTS=1`; network catalog tests by `AUREA_NETWORK_TESTS=1`.
+- 103 tests; no network is required. Real audio tests are gated by `AUREA_AUDIO_TESTS=1`; network catalog tests by `AUREA_NETWORK_TESTS=1`; OCR tests by `AUREA_OCR_TESTS=1`.
 
 ## Run it
 
@@ -163,9 +163,10 @@ Rules: `aurea-core` has no UI and no I/O beyond the filesystem types it stores; 
 - GNU Make
 - A graphical session for the desktop shell (X11 or Wayland)
 - FFmpeg with `libopus` for conversion
+- Poppler (`pdftoppm`) and Tesseract with the desired language data only for scanned PDFs; without them text-layer PDFs still work
 - A Linux desktop with X11 or Wayland for the UI (the CLI and MCP work headless)
 
-Piper and the voices are downloaded by the app (`aurea-studio piper install`, `voices download`). Network access happens only for those explicit commands or the matching UI buttons. Real audio tests run only with `AUREA_AUDIO_TESTS=1`; network catalog tests with `AUREA_NETWORK_TESTS=1`.
+Piper and the voices are downloaded by the app (`aurea-studio piper install`, `voices download`). Network access happens only for those explicit commands or the matching UI buttons. Real audio tests run only with `AUREA_AUDIO_TESTS=1`; network catalog tests with `AUREA_NETWORK_TESTS=1`; OCR tests with `AUREA_OCR_TESTS=1`.
 
 ## Development
 
@@ -193,7 +194,7 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the issue-first workflow and commit
 - The desktop UI is a thin egui/eframe shell (`aurea-studio ui`): library, import, convert with progress, voices, jobs, export and settings. GPUI was rejected after the G4 probe; see ADR 0004. The shell has no automated visual test; QA is manual with `computer-use-linux`.
 - MCP `convert_book` blocks the stdio server while it runs (local, single-user v1).
 - Real Piper synthesis and PDF conversion are verified end to end with Piper 1.2.0 and `es_ES-carlfm-x_low`.
-- PDF support covers text-layer PDFs; scanned PDFs need OCR, which is out of scope for v1.
+- OCR requires Poppler and Tesseract on `PATH`; a PDF with no text layer fails with exit code 5 and an install hint when they are missing. OCR runs only when the whole PDF lacks a text layer; mixed PDFs keep their text pages and do not OCR image-only pages yet. Long OCR imports are synchronous and have no progress bar.
 - The marks schema follows the plan; direct Áurea camelCase sidecars are a future interop task. The exported bundle is the desktop contract.
 - Only Linux Piper assets are mapped (x86_64, aarch64, armv7l); macOS/Windows downloads are not wired yet.
 - The provider catalog is a starting point, not a live model registry. AI keys use the Linux kernel keyutils backend; macOS/Windows keyrings are not wired yet.

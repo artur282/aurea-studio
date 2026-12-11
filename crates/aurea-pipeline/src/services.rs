@@ -22,10 +22,20 @@ pub struct ImportSummary {
     pub library_path: PathBuf,
 }
 
-/// Imports an EPUB, copies it into the library and stores its chapters and
-/// sentences. Duplicate content is reported, never inserted twice.
+/// Imports an EPUB or PDF with the default options, copies it into the
+/// library and stores its chapters and sentences. Duplicate content is
+/// reported, never inserted twice.
 pub fn import_book(workspace: &Workspace, path: &Path) -> Result<ImportSummary, CoreError> {
-    let imported = aurea_import::import(path)?;
+    import_book_with(workspace, path, &aurea_import::ImportOptions::default())
+}
+
+/// Imports an EPUB or PDF with explicit limits and OCR options.
+pub fn import_book_with(
+    workspace: &Workspace,
+    path: &Path,
+    options: &aurea_import::ImportOptions,
+) -> Result<ImportSummary, CoreError> {
+    let imported = aurea_import::import_with(path, options)?;
     let mut store = workspace.open_store()?;
     if let Some(existing) = store.find_book_by_hash(&imported.source_hash)? {
         return summary(workspace, &store, existing, ImportStatus::Duplicate);

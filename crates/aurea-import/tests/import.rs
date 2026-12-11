@@ -352,6 +352,38 @@ fn imports_text_pdf_pages_as_chapters() {
 }
 
 #[test]
+fn rejects_scanned_pdf_when_ocr_is_disabled() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/scanned.pdf");
+    let error = import_with(&path, &ImportOptions::default().without_ocr()).unwrap_err();
+    match error {
+        CoreError::UnsupportedFormat(message) => assert!(message.contains("OCR")),
+        other => panic!("expected UnsupportedFormat, got {other:?}"),
+    }
+}
+
+#[test]
+fn imports_scanned_pdf_with_ocr() {
+    if std::env::var("AUREA_OCR_TESTS").ok().as_deref() != Some("1") {
+        eprintln!("skipping OCR test; set AUREA_OCR_TESTS=1 with tesseract and pdftoppm installed");
+        return;
+    }
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/scanned.pdf");
+    let options = ImportOptions::default().with_ocr_language("eng");
+    let imported = import_with(&path, &options).unwrap();
+    assert!(!imported.chapters.is_empty());
+    let text = imported
+        .chapters
+        .iter()
+        .flat_map(|chapter| chapter.paragraphs.iter())
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let upper = text.to_ascii_uppercase();
+    assert!(upper.contains("AUREA STUDIO OCR"), "OCR text: {text}");
+    assert!(upper.contains("SCANNED PDF"));
+}
+
+#[test]
 fn rejects_unsupported_formats_and_missing_files() {
     let directory = tempfile::tempdir().unwrap();
     let pdf = directory.path().join("book.pdf");

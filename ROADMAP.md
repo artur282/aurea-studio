@@ -17,11 +17,11 @@
 - [x] M6: text-PDF import with page fallback chapters, PDF metadata and encrypted/scanned errors (issue #12; ADR 0007).
 - [x] M7: MCP `list_books`, `list_voices`, `job_status`, `convert_book` and `export_to_device`; optional AI providers with OS-keyring keys (issue #13).
 - [x] M8: release tarball, `.deb`, AppImage, CycloneDX SBOM, checksums and demo script (issue #14; ADR 0008).
+- [x] Post-v1: OCR fallback for scanned PDFs through Poppler + Tesseract, with `--ocr-language`, `--no-ocr`, a real fixture and CI coverage (issue #17; ADR 0009).
 
 ## Next
 
 - [ ] macOS and Windows builds, keyrings and Piper assets.
-- [ ] OCR for scanned PDFs.
 - [ ] Bundled FFmpeg and a static/musl build for older distributions.
 - [ ] Waveform preview, batch conversion and auto-update.
 - [ ] Direct Áurea camelCase sidecar interop.
@@ -31,7 +31,7 @@
 - The release artifacts target Ubuntu 24.04 (the CI runner glibc floor); older distributions need a source build.
 - FFmpeg remains a system dependency.
 - MCP `convert_book` blocks the stdio server while it runs; acceptable for a local single-user server in v1.
-- PDF imports the text layer only. Complex layouts may need manual chapter review.
+- PDF imports the text layer; OCR covers PDFs with no text layer at all. Mixed PDFs keep their text pages and skip image-only pages. Complex layouts may need manual chapter review.
 - The desktop shell has no automated visual test: model and services are tested, and visual QA is manual through `computer-use-linux`.
 - AI helpers are optional and exposed through the provider CLI (`providers`, `models`, `chat`); conversion never calls a model.
 
@@ -44,6 +44,6 @@
 
 ## Out of scope for v1
 
-- Cloud TTS, OCR for scanned PDFs, multi-device sync and mobile-only workflows.
+- Cloud TTS, multi-device sync and mobile-only workflows.
 
 The detailed milestones, risks and acceptance criteria are in [`docs/plans/03-aurea-studio.md`](docs/plans/03-aurea-studio.md) and [`docs/plans/04-roadmap.md`](docs/plans/04-roadmap.md).

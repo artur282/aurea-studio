@@ -1,15 +1,16 @@
-//! Text PDF import.
+//! PDF import with a text-layer fast path and an OCR fallback.
 //!
 //! The importer extracts the text layer page by page and maps every page with
-//! text to one chapter. Scanned PDFs without a text layer are rejected with a
-//! clear error instead of producing an empty book.
+//! text to one chapter. Pages without a text layer are rendered with Poppler
+//! and recognized with Tesseract when OCR is enabled; the fallback is what
+//! makes scanned books importable.
 
 use std::path::Path;
 
 use aurea_core::{CoreError, ImportedBook, ImportedChapter};
 use lopdf::Document;
 
-use super::{normalize_page_text, sha256_hex, ImportOptions};
+use super::{normalize_page_text, ocr, sha256_hex, ImportOptions};
 
 pub(super) fn import(path: &Path, options: &ImportOptions) -> Result<ImportedBook, CoreError> {
     let bytes = std::fs::read(path).map_err(|error| {
@@ -45,9 +46,38 @@ pub(super) fn import(path: &Path, options: &ImportOptions) -> Result<ImportedBoo
         }
     })?;
 
+    let page_count = document.get_pages().len();
+    let mut pages = pages;
+    if pages.len() < page_count {
+        pages.resize(page_count, String::new());
+    }
+    let mut paragraphs_by_page: Vec<Vec<String>> =
+        pages.iter().map(|page| page_paragraphs(page)).collect();
+
+    let needs_ocr = options.ocr && paragraphs_by_page.iter().all(Vec::is_empty);
+    let rendered = if needs_ocr {
+        Some(ocr::render_pages(path, options.ocr_dpi)?)
+    } else {
+        None
+    };
+    let ocr_language = ocr::language_for(options);
+    let mut ocr_used = false;
+    if let Some(rendered) = &rendered {
+        for (position, paragraphs) in paragraphs_by_page.iter_mut().enumerate() {
+            if !paragraphs.is_empty() {
+                continue;
+            }
+            let Some(image) = rendered.image(position) else {
+                continue;
+            };
+            let text = ocr::page_text(image, &ocr_language)?;
+            *paragraphs = page_paragraphs(&text);
+            ocr_used = true;
+        }
+    }
+
     let mut chapters = Vec::new();
-    for (position, page) in pages.iter().enumerate() {
-        let paragraphs = page_paragraphs(page);
+    for (position, paragraphs) in paragraphs_by_page.into_iter().enumerate() {
         if paragraphs.is_empty() {
             continue;
         }
@@ -57,9 +87,14 @@ pub(super) fn import(path: &Path, options: &ImportOptions) -> Result<ImportedBoo
         });
     }
     if chapters.is_empty() {
-        return Err(CoreError::UnsupportedFormat(
-            "the PDF has no extractable text layer; scanned PDFs need OCR".to_owned(),
-        ));
+        let message = if ocr_used {
+            "OCR found no text in the PDF; check the scan quality or the OCR language"
+        } else if options.ocr {
+            "the PDF has no extractable text layer and OCR produced no text"
+        } else {
+            "the PDF has no extractable text layer; scanned PDFs need OCR"
+        };
+        return Err(CoreError::UnsupportedFormat(message.to_owned()));
     }
 
     Ok(ImportedBook {
@@ -81,11 +116,39 @@ fn pdf_info(document: &Document, key: &[u8]) -> Option<String> {
     };
     let value = dictionary.get(key).ok()?;
     let text = match value {
-        lopdf::Object::String(bytes, _) => String::from_utf8_lossy(bytes).into_owned(),
+        lopdf::Object::String(bytes, _) => decode_pdf_text(bytes),
         _ => return None,
     };
     let text = text.trim().to_owned();
     (!text.is_empty()).then_some(text)
+}
+
+/// Decodes a PDF text string: UTF-16 with a BOM, UTF-8, or the Latin-1 subset
+/// of PDFDocEncoding. Some writers store an ASCII-looking title as UTF-16BE.
+fn decode_pdf_text(bytes: &[u8]) -> String {
+    let decoded = if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+        let units: Vec<u16> = rest
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_be_bytes(*pair))
+            .collect();
+        String::from_utf16_lossy(&units)
+    } else if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        let units: Vec<u16> = rest
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_le_bytes(*pair))
+            .collect();
+        String::from_utf16_lossy(&units)
+    } else {
+        match std::str::from_utf8(bytes) {
+            Ok(text) => text.to_owned(),
+            Err(_) => bytes.iter().map(|byte| char::from(*byte)).collect(),
+        }
+    };
+    decoded.replace('\u{0}', "")
 }
 
 /// Groups the extracted page text into paragraphs. A blank line starts a new
@@ -146,5 +209,14 @@ mod tests {
     #[test]
     fn ignores_blank_pages() {
         assert!(page_paragraphs("  \n\n ").is_empty());
+    }
+
+    #[test]
+    fn decodes_utf16_pdf_strings() {
+        let bytes = [
+            0xFE, 0xFF, 0x00, b'A', 0x00, b'u', 0x00, b'r', 0x00, b'e', 0x00, b'a',
+        ];
+        assert_eq!(decode_pdf_text(&bytes), "Aurea");
+        assert_eq!(decode_pdf_text(b"Plain"), "Plain");
     }
 }

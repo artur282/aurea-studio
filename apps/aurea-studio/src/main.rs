@@ -35,9 +35,15 @@ struct Cli {
 enum Command {
     /// Open the desktop workshop UI.
     Ui,
-    /// Import an EPUB or text PDF into the library.
+    /// Import an EPUB or PDF into the library. Scanned PDFs use OCR.
     Import {
         path: PathBuf,
+        /// Tesseract language code for OCR (for example spa or eng).
+        #[arg(long)]
+        ocr_language: Option<String>,
+        /// Do not run OCR; reject PDFs without a text layer.
+        #[arg(long)]
+        no_ocr: bool,
         #[arg(long)]
         json: bool,
     },
@@ -317,8 +323,13 @@ async fn run(cli: Cli) -> Result<(), CliError> {
             aurea_ui::run(workspace)?;
             Ok(())
         }
-        Command::Import { path, json } => {
-            commands::import::run(&workspace, &path, json)?;
+        Command::Import {
+            path,
+            ocr_language,
+            no_ocr,
+            json,
+        } => {
+            commands::import::run(&workspace, &path, ocr_language.as_deref(), no_ocr, json)?;
             Ok(())
         }
         Command::Library { command } => match command {

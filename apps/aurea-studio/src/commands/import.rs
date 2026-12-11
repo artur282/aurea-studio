@@ -1,12 +1,25 @@
 use std::path::Path;
 
 use aurea_core::CoreError;
-use aurea_pipeline::{import_book, ImportStatus, Workspace};
+use aurea_pipeline::{import_book_with, ImportOptions, ImportStatus, Workspace};
 use serde_json::json;
 
-/// Imports an EPUB through the shared library service.
-pub fn run(workspace: &Workspace, path: &Path, as_json: bool) -> Result<(), CoreError> {
-    let summary = import_book(workspace, path)?;
+/// Imports an EPUB or PDF through the shared library service.
+pub fn run(
+    workspace: &Workspace,
+    path: &Path,
+    ocr_language: Option<&str>,
+    no_ocr: bool,
+    as_json: bool,
+) -> Result<(), CoreError> {
+    let mut options = ImportOptions::default();
+    if let Some(language) = ocr_language {
+        options = options.with_ocr_language(language);
+    }
+    if no_ocr {
+        options = options.without_ocr();
+    }
+    let summary = import_book_with(workspace, path, &options)?;
     if as_json {
         let payload = match summary.status {
             ImportStatus::Imported => json!({

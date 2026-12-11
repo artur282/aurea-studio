@@ -10,8 +10,10 @@ pub mod services;
 pub mod settings;
 pub mod workspace;
 
+pub use aurea_import::ImportOptions;
 pub use services::{
-    import_book, install_voice, list_voices, record_voice, ImportStatus, ImportSummary,
+    import_book, import_book_with, install_voice, list_voices, record_voice, ImportStatus,
+    ImportSummary,
 };
 pub use settings::{Settings, Theme};
 pub use workspace::Workspace;

@@ -14,6 +14,6 @@
 
 ## Consequences
 
-- Scanned PDFs stay unsupported until an OCR milestone.
+- Scanned PDFs stay unsupported until an OCR milestone. **Update:** ADR 0009 adds that milestone as an opt-in system fallback; the text layer remains the fast path.
 - Complex layouts may produce imperfect paragraph boundaries, but conversion, marks and the bundle contract are unchanged.
 - The dependency set is pure Rust and works in CI without system libraries.

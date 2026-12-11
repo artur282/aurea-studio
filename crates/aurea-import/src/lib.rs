@@ -6,6 +6,7 @@
 //! page; scanned PDFs without text are rejected with a clear error.
 
 mod epub;
+mod ocr;
 mod pdf;
 mod xhtml;
 mod xml;
@@ -22,6 +23,12 @@ pub struct ImportOptions {
     pub max_bytes: u64,
     /// Language to use when the file declares none.
     pub language_hint: Option<String>,
+    /// Run OCR on PDF pages that have no text layer. Enabled by default.
+    pub ocr: bool,
+    /// Explicit Tesseract language code (for example `spa`).
+    pub ocr_language: Option<String>,
+    /// Rasterization resolution for OCR, in dots per inch.
+    pub ocr_dpi: u32,
 }
 
 impl Default for ImportOptions {
@@ -29,6 +36,9 @@ impl Default for ImportOptions {
         Self {
             max_bytes: 512 * 1024 * 1024,
             language_hint: None,
+            ocr: true,
+            ocr_language: None,
+            ocr_dpi: 200,
         }
     }
 }
@@ -39,6 +49,24 @@ impl ImportOptions {
             max_bytes,
             ..Self::default()
         }
+    }
+
+    /// Disables the OCR fallback and keeps the text-layer-only behaviour.
+    pub fn without_ocr(mut self) -> Self {
+        self.ocr = false;
+        self
+    }
+
+    /// Sets the Tesseract language code used by the OCR fallback.
+    pub fn with_ocr_language(mut self, language: impl Into<String>) -> Self {
+        self.ocr_language = Some(language.into());
+        self
+    }
+
+    /// Sets the rasterization resolution used by the OCR fallback.
+    pub fn with_ocr_dpi(mut self, dpi: u32) -> Self {
+        self.ocr_dpi = dpi;
+        self
     }
 }
 
