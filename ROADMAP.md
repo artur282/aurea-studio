@@ -1,6 +1,6 @@
 # Aurea Studio roadmap
 
-**Status: M1–M3 are implemented in the CLI.** EPUB import, SQLite library, Piper/FFmpeg pipeline, sentence marks and resumable conversion work and are covered by tests. The desktop app, PDF, export, MCP and packaging are specified, not built.
+**Status: M1–M3 are implemented in the CLI and the M7 MCP tool set works.** EPUB import, SQLite library, Piper/FFmpeg pipeline, sentence marks, resumable conversion and an MCP stdio server are covered by tests. The desktop app is blocked by the G4 gate; PDF, export and packaging are specified, not built.
 
 ## Now
 
@@ -12,19 +12,22 @@
 - [x] M1: core domain, SQLite and EPUB import (issues #7; commits `feat(core)`, `feat(store)`, `feat(import)`).
 - [x] M2: Piper and FFmpeg pipeline for one chapter (issue #8; commit `feat(tts)`; real FFmpeg Opus test gated by `AUREA_AUDIO_TESTS=1`).
 - [x] M3: CLI conversion with resume (issue #9; commits `feat(cli)`; end-to-end CLI test with a resumed job).
+- [x] M7 (partial): shared conversion pipeline and MCP tools `list_books`, `list_voices`, `job_status`, `convert_book` (issue #13; AI helpers pending).
 
 ## Next
 
-- [ ] M4: GPUI shell, library and conversion views.
+- [ ] M4: GPUI shell, library and conversion views. **Blocked by G4:** `gpui 0.3.0` needs a nightly-only feature; a toolchain/UI decision is required (ADR 0003).
 - [ ] M5: voices, settings and LAN export (plus direct Áurea sidecar interop).
 - [ ] M6: PDF import and sentence marks.
-- [ ] M7: MCP tools and optional AI helpers.
+- [ ] M7: optional AI helpers (MCP tools already ship).
 - [ ] M8: packaging, README demo and signed artifacts.
 
 ## Known gaps
 
 - Real Piper synthesis is unverified on the development machine: the binary and voice packages are absent. Install `piper` and a voice folder to run the product path; the pipeline itself is tested with a fake synthesizer and real FFmpeg.
 - `convert` cancel is “stop the process”; the next run recovers the job as paused and resumes. A UI cancel button arrives with M4.
+- MCP `convert_book` blocks the stdio server while it runs; this is acceptable for a local single-user server in v1.
+- G4: the GPUI probe failed on stable (nightly-only `trim_prefix_suffix`) and the host lacks `libxkbcommon` metadata. The workspace toolchain stays stable until the user decides.
 
 ## Later
 
