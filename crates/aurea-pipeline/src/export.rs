@@ -118,6 +118,16 @@ fn copy_bundle(
             bytes += fs::metadata(&from)?.len();
             files.push((*file).to_owned());
         }
+        let android = source.join(crate::android::SIDECAR_DIR);
+        if android.is_dir() {
+            copy_directory(
+                &android,
+                &staging.join(crate::android::SIDECAR_DIR),
+                crate::android::SIDECAR_DIR,
+                &mut files,
+                &mut bytes,
+            )?;
+        }
         fs::rename(&staging, &folder)
             .map_err(|error| CoreError::Io(format!("cannot publish the export: {error}")))?;
         Ok(())
@@ -172,9 +182,67 @@ fn write_zip(folder: &Path, target: &Path) -> Result<(), CoreError> {
         let mut input = fs::File::open(&path)?;
         std::io::copy(&mut input, &mut writer)?;
     }
+    let android = folder.join(crate::android::SIDECAR_DIR);
+    if android.is_dir() {
+        add_directory_to_zip(&mut writer, &android, crate::android::SIDECAR_DIR, options)?;
+    }
     writer
         .finish()
         .map_err(|error| CoreError::Io(format!("cannot finish the zip: {error}")))?;
+    Ok(())
+}
+
+fn copy_directory(
+    source: &Path,
+    destination: &Path,
+    relative: &str,
+    files: &mut Vec<String>,
+    bytes: &mut u64,
+) -> Result<(), CoreError> {
+    fs::create_dir_all(destination)?;
+    let mut entries: Vec<_> = fs::read_dir(source)?.filter_map(Result::ok).collect();
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let child_relative = format!("{relative}/{name}");
+        if entry.file_type()?.is_dir() {
+            copy_directory(
+                &entry.path(),
+                &destination.join(&name),
+                &child_relative,
+                files,
+                bytes,
+            )?;
+        } else if entry.file_type()?.is_file() {
+            fs::copy(entry.path(), destination.join(&name))?;
+            *bytes += entry.metadata()?.len();
+            files.push(child_relative);
+        }
+    }
+    Ok(())
+}
+
+fn add_directory_to_zip(
+    writer: &mut ZipWriter<fs::File>,
+    source: &Path,
+    relative: &str,
+    options: SimpleFileOptions,
+) -> Result<(), CoreError> {
+    let mut entries: Vec<_> = fs::read_dir(source)?.filter_map(Result::ok).collect();
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let child_relative = format!("{relative}/{name}");
+        if entry.file_type()?.is_dir() {
+            add_directory_to_zip(writer, &entry.path(), &child_relative, options)?;
+        } else if entry.file_type()?.is_file() {
+            writer
+                .start_file(child_relative.replace('\\', "/"), options)
+                .map_err(|error| CoreError::Io(format!("cannot write the zip: {error}")))?;
+            let mut input = fs::File::open(entry.path())?;
+            std::io::copy(&mut input, writer)?;
+        }
+    }
     Ok(())
 }
 

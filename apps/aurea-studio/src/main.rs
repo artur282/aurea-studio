@@ -117,6 +117,9 @@ enum Command {
         /// Replace an existing export.
         #[arg(long)]
         force: bool,
+        /// Also write Android/Áurea camelCase sidecars into android/.
+        #[arg(long)]
+        android_sidecars: bool,
         /// Serve the bundle once over the LAN instead of writing to disk.
         #[arg(long)]
         serve: bool,
@@ -478,6 +481,7 @@ async fn run(cli: Cli) -> Result<(), CliError> {
             to,
             zip,
             force,
+            android_sidecars,
             serve,
             timeout,
             json,
@@ -489,6 +493,7 @@ async fn run(cli: Cli) -> Result<(), CliError> {
                     to,
                     zip,
                     force,
+                    android_sidecars,
                     serve,
                     timeout,
                     json,

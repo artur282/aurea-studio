@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use aurea_core::Id;
+use aurea_pipeline::android::export_android_sidecars;
 use aurea_pipeline::export::{bundle_dir, export_to_folder, ExportSummary};
 use aurea_pipeline::waveform::{load_or_build, Waveform, DEFAULT_BUCKETS};
 use aurea_pipeline::{record_voice, Workspace};
@@ -94,9 +95,14 @@ pub fn start_export(
     destination: PathBuf,
     zip: bool,
     force: bool,
+    android: bool,
 ) -> TaskHandle {
     spawn("exporting the bundle", move |_state| {
         let store = workspace.open_store().map_err(|error| error.to_string())?;
+        if android {
+            export_android_sidecars(&store, &workspace.output_dir(), &book_id)
+                .map_err(|error| error.to_string())?;
+        }
         let summary = export_to_folder(
             &store,
             &workspace.output_dir(),

@@ -416,6 +416,48 @@ fn import_convert_resume_and_delete() {
     let zip = summary["zip"].as_str().unwrap();
     assert!(Path::new(zip).is_file());
 
+    // Android sidecars use camelCase, chapter-relative times and UTF-16 offsets.
+    let android_dir = data_dir.join("android-export");
+    let android = cli(
+        &data_dir,
+        &bin,
+        &[
+            "export",
+            &book_id,
+            "--to",
+            android_dir.to_str().unwrap(),
+            "--android-sidecars",
+            "--zip",
+            "--json",
+        ],
+    );
+    assert_eq!(android.code, 0, "stderr: {}", android.stderr);
+    let android_summary = json_of(&android.stdout);
+    assert_eq!(android_summary["android_sidecars"], 2);
+    let android_zip = android_summary["zip"].as_str().unwrap();
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(android_zip).unwrap()).unwrap();
+    assert!(zip.by_name("android/chapter_00000.json").is_ok());
+    let sidecar_path = android_dir
+        .join("el-libro")
+        .join("android")
+        .join("chapter_00000.json");
+    let sidecar = json_of(&std::fs::read_to_string(&sidecar_path).unwrap());
+    assert_eq!(sidecar["chapter"], 0);
+    assert_eq!(sidecar["voice"], "es_ES-sharvard-medium");
+    assert_eq!(sidecar["utterances"][0]["i"], 0);
+    assert_eq!(sidecar["utterances"][0]["para"], 0);
+    assert_eq!(sidecar["utterances"][0]["startMs"], 0);
+    assert_eq!(sidecar["utterances"][0]["text"], "Uno");
+    let first = &sidecar["utterances"][0];
+    assert_eq!(
+        first["charEnd"].as_u64().unwrap() - first["charStart"].as_u64().unwrap(),
+        first["text"].as_str().unwrap().encode_utf16().count() as u64
+    );
+    let second_chapter = json_of(
+        &std::fs::read_to_string(android_dir.join("el-libro/android/chapter_00001.json")).unwrap(),
+    );
+    assert_eq!(second_chapter["utterances"][0]["startMs"], 0);
+
     let refused = cli(&data_dir, &bin, &["library", "delete", &book_id]);
     assert_eq!(refused.code, 2);
     let deleted = cli(&data_dir, &bin, &["library", "delete", &book_id, "--yes"]);

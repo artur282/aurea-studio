@@ -66,6 +66,7 @@ enum Action {
         book_id: String,
         destination: PathBuf,
         zip: bool,
+        android: bool,
     },
     Waveform {
         book_id: String,
@@ -90,6 +91,7 @@ struct StudioApp {
     catalog_search: String,
     catalog_reported: bool,
     export_path: String,
+    export_android: bool,
     output_path: String,
     waveform: Option<(String, Waveform)>,
     settings: Settings,
@@ -154,6 +156,7 @@ impl StudioApp {
             convert: None,
             conversion_reported: false,
             export_path,
+            export_android: false,
             output_path,
             waveform: None,
             settings,
@@ -275,6 +278,7 @@ impl StudioApp {
                 book_id,
                 destination,
                 zip,
+                android,
             } => {
                 if destination.as_os_str().is_empty() {
                     self.model.status = "Choose an export folder first".to_owned();
@@ -288,6 +292,7 @@ impl StudioApp {
                         destination,
                         zip,
                         true,
+                        android,
                     ));
                 }
             }
@@ -632,6 +637,10 @@ impl StudioApp {
                 .hint_text("/media/usb or /path/to/export")
                 .desired_width(360.0),
         );
+        ui.checkbox(
+            &mut self.export_android,
+            "Include Android/Áurea sidecars in android/",
+        );
         ui.horizontal(|ui| {
             if ui
                 .add_enabled(!busy, egui::Button::new("Export folder"))
@@ -641,6 +650,7 @@ impl StudioApp {
                     book_id: book.id.to_string(),
                     destination: PathBuf::from(self.export_path.trim()),
                     zip: false,
+                    android: self.export_android,
                 });
             }
             if ui
@@ -651,6 +661,7 @@ impl StudioApp {
                     book_id: book.id.to_string(),
                     destination: PathBuf::from(self.export_path.trim()),
                     zip: true,
+                    android: self.export_android,
                 });
             }
             ui.label(RichText::new("LAN link: aurea-studio export <id> --serve").small());

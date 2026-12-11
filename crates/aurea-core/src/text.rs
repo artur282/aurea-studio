@@ -79,6 +79,18 @@ fn collapse_whitespace(text: &str) -> String {
 /// URLs, initials and ellipses are protected. The returned strings are
 /// trimmed slices of the normalized paragraph.
 pub fn split_sentences(paragraph: &str, language: &str) -> Vec<String> {
+    split_sentences_with_offsets(paragraph, language)
+        .into_iter()
+        .map(|(text, _, _)| text)
+        .collect()
+}
+
+/// Splits a paragraph and returns each sentence with its byte range in the
+/// original paragraph. The offsets cover the trimmed sentence exactly.
+pub fn split_sentences_with_offsets(
+    paragraph: &str,
+    language: &str,
+) -> Vec<(String, usize, usize)> {
     let chars: Vec<(usize, char)> = paragraph.char_indices().collect();
     if chars.is_empty() {
         return Vec::new();
@@ -109,7 +121,7 @@ pub fn split_sentences(paragraph: &str, language: &str) -> Vec<String> {
             let end = chars
                 .get(after.saturating_sub(1))
                 .map_or(paragraph.len(), |(b, c)| b + c.len_utf8());
-            push_trimmed(&mut sentences, &paragraph[start..end]);
+            push_trimmed_range(&mut sentences, paragraph, start, end);
             start = chars.get(next).map_or(paragraph.len(), |(b, _)| *b);
             index = next.max(index + 1);
         } else {
@@ -117,7 +129,7 @@ pub fn split_sentences(paragraph: &str, language: &str) -> Vec<String> {
         }
     }
     if start < paragraph.len() {
-        push_trimmed(&mut sentences, &paragraph[start..]);
+        push_trimmed_range(&mut sentences, paragraph, start, paragraph.len());
     }
     sentences
 }
@@ -130,11 +142,24 @@ pub fn split_chapter(paragraphs: &[String], language: &str) -> Vec<String> {
         .collect()
 }
 
-fn push_trimmed(sentences: &mut Vec<String>, candidate: &str) {
+fn push_trimmed_range(
+    sentences: &mut Vec<(String, usize, usize)>,
+    paragraph: &str,
+    start: usize,
+    end: usize,
+) {
+    let candidate = &paragraph[start..end];
     let trimmed = candidate.trim();
-    if !trimmed.is_empty() {
-        sentences.push(trimmed.to_owned());
+    if trimmed.is_empty() {
+        return;
     }
+    let leading = candidate.len() - candidate.trim_start().len();
+    let trimmed_start = start + leading;
+    sentences.push((
+        trimmed.to_owned(),
+        trimmed_start,
+        trimmed_start + trimmed.len(),
+    ));
 }
 
 fn is_terminator(character: char) -> bool {

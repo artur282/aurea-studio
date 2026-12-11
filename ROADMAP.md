@@ -23,10 +23,11 @@
 - [x] Post-v1: peak waveform preview generated from `book.opus` with FFmpeg, cached beside the bundle, exposed through the CLI and drawn in the desktop book detail (issue #20; ADR 0010).
 - [x] Post-v1: unsigned macOS (Intel and Apple Silicon) and Windows binaries, native keyrings, cross-platform Piper assets and CI compile checks (ADR 0011).
 - [x] Post-v1: FFmpeg packaging decision: keep it external and allow `AUREA_FFMPEG` overrides instead of bundling GPL builds (ADR 0012).
+- [x] Post-v1: desktop export of Áurea camelCase sidecars with chapter-relative times and UTF-16 offsets (ADR 0013).
 
 ## Next
 
-- [ ] Direct Áurea camelCase sidecar interop.
+- [ ] Áurea Android bundle importer for the desktop export (cross-repo).
 
 ## Known gaps
 

@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use aurea_core::{CoreError, Id};
+use aurea_pipeline::android::export_android_sidecars;
 use aurea_pipeline::export::{export_to_folder, serve_bundle};
 use aurea_pipeline::Workspace;
 use serde_json::json;
@@ -12,6 +13,7 @@ pub struct ExportOptions {
     pub to: Option<PathBuf>,
     pub zip: bool,
     pub force: bool,
+    pub android_sidecars: bool,
     pub serve: bool,
     pub timeout: u64,
     pub json: bool,
@@ -24,6 +26,7 @@ pub fn run(workspace: &Workspace, options: ExportOptions) -> Result<(), CoreErro
         to,
         zip,
         force,
+        android_sidecars,
         serve,
         timeout,
         json: as_json,
@@ -33,6 +36,11 @@ pub fn run(workspace: &Workspace, options: ExportOptions) -> Result<(), CoreErro
     }
     let id = Id::from(book_id.as_str());
     let store = workspace.open_store()?;
+    let sidecars = if android_sidecars {
+        export_android_sidecars(&store, &workspace.output_dir(), &id)?.len()
+    } else {
+        0
+    };
     if serve {
         if to.is_some() {
             return Err(CoreError::InvalidInput(
@@ -50,7 +58,7 @@ pub fn run(workspace: &Workspace, options: ExportOptions) -> Result<(), CoreErro
         if as_json {
             println!(
                 "{}",
-                json!({"url": session.url, "token": session.token, "expires_in": timeout})
+                json!({"url": session.url, "token": session.token, "expires_in": timeout, "android_sidecars": sidecars})
             );
             session.wait()?;
             println!("{}", json!({"status": "served"}));
@@ -83,6 +91,7 @@ pub fn run(workspace: &Workspace, options: ExportOptions) -> Result<(), CoreErro
                 "zip": summary.zip,
                 "files": summary.files,
                 "bytes": summary.bytes,
+                "android_sidecars": sidecars,
             })
         );
     } else {
@@ -94,6 +103,9 @@ pub fn run(workspace: &Workspace, options: ExportOptions) -> Result<(), CoreErro
         );
         if let Some(zip) = &summary.zip {
             println!("Zip: {}", zip.display());
+        }
+        if sidecars > 0 {
+            println!("Android sidecars: {sidecars} chapters in android/");
         }
     }
     Ok(())
