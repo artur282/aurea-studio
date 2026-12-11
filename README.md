@@ -6,7 +6,7 @@ Prepara tus audiolibros en el escritorio, con voces locales y sin nube, y pásal
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Status: M1–M3](https://img.shields.io/badge/status-M1%E2%80%93M3%20%C2%B7%20CLI-yellow)](ROADMAP.md)
 
-> **Status: M1–M3 implemented in the CLI, plus the M7 MCP tool set.** EPUB import, the SQLite library, the Piper/FFmpeg pipeline, sentence marks, resumable conversion and an MCP stdio server work and are covered by 78 tests. The GPUI desktop (M4) is blocked: `gpui 0.3.0` requires a nightly-only library feature (ADR 0003). Voices/settings UI (M5), PDF import (M6), MCP AI helpers and packaging (M8) are **not implemented yet**. There is no release, demo video or published metric.
+> **Status: M1–M4 implemented, plus the M7 MCP tool set.** EPUB import, the SQLite library, the Piper/FFmpeg pipeline, sentence marks, resumable conversion, a desktop workshop (egui/eframe) and an MCP stdio server work and are covered by 80 tests. The GPUI shell was rejected after the G4 probe (ADR 0004). Voices/settings UI refinements and LAN export (M5), PDF import (M6), MCP AI helpers and packaging (M8) are **not implemented yet**. There is no release, demo video or published metric.
 
 ## Why Aurea Studio
 
@@ -21,12 +21,13 @@ The first target is Linux with a pure-Rust GPUI interface. The core is built so 
 - `aurea-import`: EPUB container, OPF metadata, spine reading order, cover extraction, HTML-to-paragraph extraction, DRM/encryption rejection, SHA-256 content hashes and a configurable size limit. PDF returns a clear “arrives in M6” error.
 - `aurea-store`: SQLite (bundled) migrations for the plan schema, books/chapters/sentences, voices, jobs and `job_chapters`, settings, cascade deletes and crash recovery (`running` jobs become `paused`).
 - `aurea-tts`: Piper subprocess with `--length_scale = 1 / speed`, FFmpeg Ogg/Opus encoding, real WAV frame durations, sentence marks, atomic output, cancellation and temp cleanup, voice folder inspection and local installation.
-- `aurea-pipeline`: one conversion service (job selection, resume cache, progress, assembly, metadata) shared by the CLI, the future UI and MCP.
+- `aurea-pipeline`: one service layer (import, voice installation, conversion with job selection, resume cache, progress, assembly and metadata) shared by the CLI, the desktop UI and MCP.
+- `aurea-ui`: egui/eframe desktop shell with library, import, convert with live progress and cancel, voices and jobs.
 - `aurea-mcp`: MCP stdio server with `list_books`, `list_voices`, `job_status` (read) and `convert_book` (`--allow-write`), built on `mcp-kit`.
 - CLI: `import`, `library list|show|delete`, `voices list|install`, `convert` (resume, `--force`, `--keep-temp`, `--json`, `--quiet`), `jobs list|status`, `mcp`, plus the Phase 0 provider commands (`providers`, `models`, `chat`, `version`).
 - AI core: provider types, async provider trait, registry, JSON config, built-in catalog, secret-store trait and OpenAI-compatible, Anthropic, Gemini and mock adapters.
 - `mcp-kit`: tool registry with JSON Schema, read-only default, `--allow-write` guard and a JSON-RPC stdio server.
-- 78 tests; no network is required. Real audio tests are gated by `AUREA_AUDIO_TESTS=1`.
+- 80 tests; no network is required. Real audio tests are gated by `AUREA_AUDIO_TESTS=1`.
 
 ## Run it
 
@@ -40,6 +41,7 @@ The first target is Linux with a pure-Rust GPUI interface. The core is built so 
     cargo run -q -p aurea-studio -- convert <book-id> --voice es_ES-sharvard-medium
     cargo run -q -p aurea-studio -- jobs status <job-id>
     cargo run -q -p aurea-studio -- mcp --allow-write   # MCP over stdio
+    cargo run -q -p aurea-studio -- ui                  # desktop shell (or no subcommand)
 
 The data root is `~/AureaStudio` (override with `--data-dir` or `AUREA_STUDIO_HOME`):
 
@@ -93,7 +95,7 @@ The complete working plan lives in [`docs/plans/`](docs/plans/):
 
 ## Architecture
 
-    GPUI desktop (Rust) ──┐
+    Desktop UI (egui) ────┐
     CLI (clap) ───────────┼── core services ── SQLite
     MCP (stdio) ──────────┘        │
                                    ├── conversion service (aurea-pipeline)
@@ -113,8 +115,9 @@ Rules: `aurea-core` has no UI and no I/O beyond the filesystem types it stores; 
       crates/aurea-import/    EPUB import
       crates/aurea-store/     SQLite library and job persistence
       crates/aurea-tts/       Piper synthesis, FFmpeg encoding, voice packages
-      crates/aurea-pipeline/  Shared conversion service (resume, assembly, metadata)
+      crates/aurea-pipeline/  Shared services (import, voices, conversion, resume, metadata)
       crates/aurea-mcp/       MCP stdio server and tool registry
+      crates/aurea-ui/        egui/eframe desktop shell
       apps/aurea-studio/      CLI entry point (future desktop entry point)
       docs/plans/             Complete product and platform plan
       docs/decisions/         Architecture decision records
@@ -126,6 +129,7 @@ Rules: `aurea-core` has no UI and no I/O beyond the filesystem types it stores; 
 
 - Rust stable (the toolchain file pins the stable channel)
 - GNU Make
+- A graphical session for the desktop shell (X11 or Wayland)
 - FFmpeg with `libopus` for conversion
 - The `piper` binary and a local voice package (ONNX model + JSON config)
 
@@ -154,7 +158,7 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the issue-first workflow and commit
 
 ## Limitations
 
-- The desktop UI does not exist yet: `aurea-studio` with no subcommand explains that it arrives in M4. G4 is blocked because `gpui 0.3.0` needs nightly; see ADR 0003.
+- The desktop UI is a thin egui/eframe shell (`aurea-studio ui`): library, import, convert with progress, voices and jobs. GPUI was rejected after the G4 probe; see ADR 0004. The shell has no automated UI test and its visual QA is manual.
 - MCP `convert_book` blocks the stdio server while it runs (local, single-user v1).
 - Real Piper synthesis is not verified on this machine: `piper` and voice packages are not installed. The pipeline is covered with a fake synthesizer and real FFmpeg Opus encoding (`AUREA_AUDIO_TESTS=1`).
 - PDF import, LAN/USB export, MCP tools, AI helpers and packaging are specified, not built.
