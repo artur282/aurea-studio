@@ -14,6 +14,7 @@ aurea-store = { path = "../aurea-store" }
 aurea-tts = { path = "../aurea-tts" }
 aurea-voices = { path = "../aurea-voices" }
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
+serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]

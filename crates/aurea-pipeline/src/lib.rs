@@ -7,11 +7,13 @@
 
 pub mod export;
 pub mod services;
+pub mod settings;
 pub mod workspace;
 
 pub use services::{
     import_book, install_voice, list_voices, record_voice, ImportStatus, ImportSummary,
 };
+pub use settings::{Settings, Theme};
 pub use workspace::Workspace;
 
 use std::path::{Path, PathBuf};

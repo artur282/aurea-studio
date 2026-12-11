@@ -50,6 +50,8 @@ pub fn start(
     book_id: Id,
     voice: Option<String>,
     speed: f32,
+    output_dir: PathBuf,
+    keep_temp: bool,
     force: bool,
 ) -> ConvertHandle {
     let state = Arc::new(Mutex::new(ConvertState {
@@ -60,16 +62,16 @@ pub fn start(
     let cancel = Arc::new(AtomicBool::new(false));
     let thread_state = Arc::clone(&state);
     let thread_cancel = Arc::clone(&cancel);
+    let job = ConversionJob {
+        book_id,
+        voice,
+        speed,
+        output_dir,
+        keep_temp,
+        force,
+    };
     std::thread::spawn(move || {
-        let result = run_conversion(
-            &workspace,
-            &book_id,
-            voice,
-            speed,
-            force,
-            &thread_cancel,
-            &thread_state,
-        );
+        let result = run_conversion(&workspace, job, &thread_cancel, &thread_state);
         if let Ok(mut state) = thread_state.lock() {
             state.running = false;
             state.message = match &result {
@@ -90,12 +92,18 @@ pub fn start(
     ConvertHandle { state, cancel }
 }
 
-fn run_conversion(
-    workspace: &Workspace,
-    book_id: &Id,
+struct ConversionJob {
+    book_id: Id,
     voice: Option<String>,
     speed: f32,
+    output_dir: PathBuf,
+    keep_temp: bool,
     force: bool,
+}
+
+fn run_conversion(
+    workspace: &Workspace,
+    job: ConversionJob,
     cancel: &Arc<AtomicBool>,
     state: &Arc<Mutex<ConvertState>>,
 ) -> Result<ConvertOutcome, String> {
@@ -107,13 +115,13 @@ fn run_conversion(
         bin_dir: workspace.bin_dir(),
     };
     let request = ConvertRequest {
-        book_id: book_id.clone(),
-        voice,
-        speed,
-        output_dir: None,
+        book_id: job.book_id,
+        voice: job.voice,
+        speed: job.speed,
+        output_dir: Some(job.output_dir),
         bitrate: None,
-        keep_temp: false,
-        force,
+        keep_temp: job.keep_temp,
+        force: job.force,
         cancel: Some(Arc::clone(cancel)),
     };
     let progress_state = Arc::clone(state);

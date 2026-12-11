@@ -5,7 +5,7 @@ use eframe::egui;
 use eframe::egui::{Color32, RichText};
 
 use aurea_core::{Book, CoreError, Job};
-use aurea_pipeline::Workspace;
+use aurea_pipeline::{Settings, Theme, Workspace};
 use aurea_tts::VoiceInfo;
 
 use aurea_voices::{CatalogEntry, VoiceCatalog};
@@ -38,6 +38,7 @@ enum Tab {
     Library,
     Voices,
     Jobs,
+    Settings,
 }
 
 enum Action {
@@ -48,6 +49,8 @@ enum Action {
         book_id: String,
         voice: Option<String>,
         speed: f32,
+        output_dir: PathBuf,
+        keep_temp: bool,
         force: bool,
     },
     Cancel,
@@ -62,6 +65,7 @@ enum Action {
         destination: PathBuf,
         zip: bool,
     },
+    SaveSettings,
 }
 
 struct StudioApp {
@@ -80,6 +84,10 @@ struct StudioApp {
     catalog_search: String,
     catalog_reported: bool,
     export_path: String,
+    output_path: String,
+    settings: Settings,
+    applied_theme: Theme,
+    applied_scale: f32,
 }
 
 impl StudioApp {
@@ -88,19 +96,42 @@ impl StudioApp {
         if let Err(error) = model.refresh() {
             model.status = format!("Cannot open the library: {error}");
         }
-        let export_path = model.workspace.root().join("export").display().to_string();
+        let settings = model
+            .workspace
+            .open_store_read_only()
+            .ok()
+            .and_then(|store| Settings::load(&store).ok())
+            .unwrap_or_default();
+        let export_path = settings
+            .effective_export_dir(&model.workspace)
+            .display()
+            .to_string();
+        let output_path = settings
+            .effective_output_dir(&model.workspace)
+            .display()
+            .to_string();
+        let speed = settings.default_speed;
+        let voice_index = settings
+            .default_voice
+            .as_ref()
+            .and_then(|id| model.voices.iter().position(|voice| &voice.id == id))
+            .unwrap_or(0);
         Self {
             model,
             tab: Tab::Library,
             selected: 0,
             import_path: String::new(),
             voice_path: String::new(),
-            voice_index: 0,
-            speed: 1.0,
+            voice_index,
+            speed,
             overwrite: false,
             convert: None,
             conversion_reported: false,
             export_path,
+            output_path,
+            settings,
+            applied_theme: Theme::System,
+            applied_scale: 1.0,
             catalog: None,
             catalog_task: None,
             catalog_search: String::new(),
@@ -150,6 +181,8 @@ impl StudioApp {
                 book_id,
                 voice,
                 speed,
+                output_dir,
+                keep_temp,
                 force,
             } => {
                 if self
@@ -164,6 +197,8 @@ impl StudioApp {
                     aurea_core::Id::from(book_id),
                     voice,
                     speed,
+                    output_dir,
+                    keep_temp,
                     force,
                 );
                 self.convert = Some(handle);
@@ -217,6 +252,28 @@ impl StudioApp {
                         zip,
                         true,
                     ));
+                }
+            }
+            Action::SaveSettings => {
+                self.settings.default_speed = self.speed;
+                self.settings.default_voice = self
+                    .model
+                    .voices
+                    .get(self.voice_index)
+                    .map(|voice| voice.id.clone());
+                self.settings.export_dir = Some(PathBuf::from(self.export_path.trim()));
+                self.settings.output_dir = Some(PathBuf::from(self.output_path.trim()));
+                let saved = self
+                    .model
+                    .workspace
+                    .open_store()
+                    .and_then(|mut store| self.settings.save(&mut store));
+                match saved {
+                    Ok(()) => {
+                        self.model.status = "Settings saved".to_owned();
+                        self.speed = self.settings.default_speed;
+                    }
+                    Err(error) => self.model.status = error.to_string(),
                 }
             }
         }
@@ -295,6 +352,7 @@ impl StudioApp {
             ui.selectable_value(&mut self.tab, Tab::Library, "Library");
             ui.selectable_value(&mut self.tab, Tab::Voices, "Voices");
             ui.selectable_value(&mut self.tab, Tab::Jobs, "Jobs");
+            ui.selectable_value(&mut self.tab, Tab::Settings, "Settings");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.button("Refresh").clicked() {
                     self.apply(Action::Refresh);
@@ -458,6 +516,8 @@ impl StudioApp {
                 book_id: book.id.to_string(),
                 voice: voices.get(self.voice_index).map(|voice| voice.id.clone()),
                 speed: self.speed,
+                output_dir: self.settings.effective_output_dir(&self.model.workspace),
+                keep_temp: self.settings.keep_temp,
                 force: self.overwrite,
             });
         }
@@ -624,6 +684,160 @@ impl StudioApp {
         }
     }
 
+    fn settings(&mut self, ui: &mut egui::Ui) {
+        let root = self.model.workspace.root().to_path_buf();
+        let library = self.model.workspace.library_dir();
+        let voices = self.model.workspace.voices_dir();
+        let temp = self.model.workspace.temp_dir();
+        let bin = self.model.workspace.bin_dir();
+        let installed = self.model.voices.clone();
+
+        ui.heading("Settings");
+        ui.label(
+            RichText::new("Preferences are stored in the local library database.")
+                .small()
+                .color(Color32::GRAY),
+        );
+        ui.separator();
+
+        ui.heading("Folders");
+        egui::Grid::new("settings-folders")
+            .num_columns(2)
+            .spacing([16.0, 6.0])
+            .show(ui, |ui| {
+                ui.label("Data root");
+                ui.label(
+                    RichText::new(root.display().to_string())
+                        .monospace()
+                        .small(),
+                );
+                ui.end_row();
+                ui.label("Library");
+                ui.label(
+                    RichText::new(library.display().to_string())
+                        .monospace()
+                        .small(),
+                );
+                ui.end_row();
+                ui.label("Voices");
+                ui.label(
+                    RichText::new(voices.display().to_string())
+                        .monospace()
+                        .small(),
+                );
+                ui.end_row();
+                ui.label("Temp");
+                ui.label(
+                    RichText::new(temp.display().to_string())
+                        .monospace()
+                        .small(),
+                );
+                ui.end_row();
+                ui.label("Managed binaries");
+                ui.label(RichText::new(bin.display().to_string()).monospace().small());
+                ui.end_row();
+            });
+        ui.label(
+            RichText::new("The data root is selected with --data-dir or AUREA_STUDIO_HOME.")
+                .small()
+                .color(Color32::GRAY),
+        );
+        ui.add_space(6.0);
+        egui::Grid::new("settings-editable-folders")
+            .num_columns(2)
+            .spacing([16.0, 6.0])
+            .show(ui, |ui| {
+                ui.label("Output folder");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.output_path)
+                        .hint_text("/path/to/output")
+                        .desired_width(420.0),
+                );
+                ui.end_row();
+                ui.label("Export folder");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.export_path)
+                        .hint_text("/media/usb or /path/to/export")
+                        .desired_width(420.0),
+                );
+                ui.end_row();
+            });
+
+        ui.separator();
+        ui.heading("Defaults");
+        if installed.is_empty() {
+            ui.label("Install a Piper voice in the Voices tab to choose a default.");
+        } else {
+            if self.voice_index >= installed.len() {
+                self.voice_index = 0;
+            }
+            egui::ComboBox::from_label("Default voice")
+                .selected_text(&installed[self.voice_index].id)
+                .show_ui(ui, |ui| {
+                    for (index, voice) in installed.iter().enumerate() {
+                        ui.selectable_value(&mut self.voice_index, index, &voice.id);
+                    }
+                });
+        }
+        ui.add(egui::Slider::new(&mut self.speed, 0.5..=2.0).text("Default speed"));
+        ui.checkbox(
+            &mut self.settings.keep_temp,
+            "Keep the per-chapter cache after a conversion",
+        );
+
+        ui.separator();
+        ui.heading("Appearance");
+        ui.horizontal(|ui| {
+            ui.label("Theme");
+            ui.radio_value(&mut self.settings.theme, Theme::System, "System");
+            ui.radio_value(&mut self.settings.theme, Theme::Light, "Light");
+            ui.radio_value(&mut self.settings.theme, Theme::Dark, "Dark");
+        });
+        ui.add(egui::Slider::new(&mut self.settings.font_scale, 0.8..=1.5).text("UI scale"));
+
+        ui.separator();
+        ui.horizontal(|ui| {
+            if ui.button("Save settings").clicked() {
+                self.apply(Action::SaveSettings);
+            }
+            if ui.button("Restore defaults").clicked() {
+                self.settings = Settings::default();
+                self.speed = self.settings.default_speed;
+                self.output_path = self
+                    .settings
+                    .effective_output_dir(&self.model.workspace)
+                    .display()
+                    .to_string();
+                self.export_path = self
+                    .settings
+                    .effective_export_dir(&self.model.workspace)
+                    .display()
+                    .to_string();
+            }
+        });
+        ui.label(
+            RichText::new("Theme and scale preview immediately; Save persists them.")
+                .small()
+                .color(Color32::GRAY),
+        );
+    }
+
+    fn apply_appearance(&mut self, context: &egui::Context) {
+        if self.applied_theme != self.settings.theme {
+            let preference = match self.settings.theme {
+                Theme::System => egui::ThemePreference::System,
+                Theme::Light => egui::ThemePreference::Light,
+                Theme::Dark => egui::ThemePreference::Dark,
+            };
+            context.set_theme(preference);
+            self.applied_theme = self.settings.theme;
+        }
+        if (self.applied_scale - self.settings.font_scale).abs() > 0.001 {
+            context.set_zoom_factor(self.settings.font_scale);
+            self.applied_scale = self.settings.font_scale;
+        }
+    }
+
     fn jobs(&mut self, ui: &mut egui::Ui) {
         let jobs = self.model.jobs.clone();
         ui.heading("Jobs");
@@ -656,6 +870,7 @@ fn job_status_color(job: &Job) -> RichText {
 
 impl eframe::App for StudioApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.apply_appearance(ui.ctx());
         self.poll_conversion(ui.ctx());
         self.poll_tasks(ui.ctx());
         egui::Panel::top("aurea-header").show(ui, |ui| {
@@ -670,6 +885,7 @@ impl eframe::App for StudioApp {
                 Tab::Library => self.library(ui),
                 Tab::Voices => self.voices(ui),
                 Tab::Jobs => self.jobs(ui),
+                Tab::Settings => self.settings(ui),
             });
     }
 }
