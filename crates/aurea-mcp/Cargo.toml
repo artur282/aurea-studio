@@ -1,0 +1,19 @@
+[package]
+name = "aurea-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "MCP stdio server for the Aurea Studio library"
+
+[dependencies]
+aurea-core = { path = "../aurea-core" }
+aurea-pipeline = { path = "../aurea-pipeline" }
+aurea-store = { path = "../aurea-store" }
+aurea-tts = { path = "../aurea-tts" }
+mcp-kit = { path = "../mcp-kit" }
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile = "3.27.0"

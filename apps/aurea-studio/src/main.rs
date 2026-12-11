@@ -75,6 +75,12 @@ enum Command {
         #[command(subcommand)]
         command: JobsCommand,
     },
+    /// Serve the MCP stdio server.
+    Mcp {
+        /// Allow tools that change state, such as convert_book.
+        #[arg(long)]
+        allow_write: bool,
+    },
     /// Inspect the built-in and configured AI providers.
     Providers {
         #[command(subcommand)]
@@ -290,6 +296,16 @@ async fn run(cli: Cli) -> Result<(), CliError> {
                     quiet,
                 },
             )?;
+            Ok(())
+        }
+        Command::Mcp { allow_write } => {
+            let config = aurea_mcp::ServerConfig {
+                db_path: workspace.db_path(),
+                voices_dir: workspace.voices_dir(),
+                output_dir: workspace.output_dir(),
+                temp_dir: workspace.temp_dir(),
+            };
+            aurea_mcp::serve(&config, allow_write)?;
             Ok(())
         }
         Command::Jobs { command } => match command {
