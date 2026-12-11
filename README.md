@@ -8,7 +8,7 @@ Prepara tus audiolibros en el escritorio, con voces locales y sin nube, y pásal
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Status: M1–M8](https://img.shields.io/badge/status-M1%E2%80%93M8%20%C2%B7%20v1.0-brightgreen)](ROADMAP.md)
 
-> **Status: M1–M8 complete for Linux (v1.0.0).** EPUB and text-PDF import, the SQLite library, app-managed Piper and voice downloads, the Piper/FFmpeg pipeline, sentence marks, resumable conversion, a desktop workshop (egui/eframe) with settings and export, an MCP stdio server and Debian/AppImage/tarball packaging all work and are covered by tests. Real end-to-end: the app downloaded Piper 1.2.0 and a Spanish voice, imported EPUB and PDF books, converted them and produced valid Ogg/Opus files plus per-sentence marks. GPUI was rejected after the G4 probe (ADR 0004). Scanned PDFs (OCR), macOS and Windows remain out of scope for v1.
+> **Status: M1–M8 complete for Linux (v1.0.1).** EPUB and text-PDF import, the SQLite library, app-managed Piper and voice downloads, the Piper/FFmpeg pipeline, sentence marks, resumable conversion, a desktop workshop (egui/eframe) with settings and export, an MCP stdio server and Debian/AppImage/tarball packaging all work and are covered by tests. Real end-to-end: the app downloaded Piper 1.2.0 and a Spanish voice, imported EPUB and PDF books, converted them and produced valid Ogg/Opus files plus per-sentence marks. GPUI was rejected after the G4 probe (ADR 0004). Scanned PDFs (OCR), macOS and Windows remain out of scope for v1.
 
 ## Why Aurea Studio
 
@@ -76,14 +76,14 @@ The data root is `~/AureaStudio` (override with `--data-dir` or `AUREA_STUDIO_HO
 Download the artifacts from the [latest release](https://github.com/artur282/aurea-studio/releases):
 
     # Debian/Ubuntu
-    sudo apt install ./aurea-studio_1.0.0_amd64.deb
+    sudo apt install ./aurea-studio_1.0.1_amd64.deb
 
     # AppImage (no installation)
-    chmod +x aurea-studio-1.0.0-x86_64.AppImage
-    ./aurea-studio-1.0.0-x86_64.AppImage
+    chmod +x aurea-studio-1.0.1-x86_64.AppImage
+    ./aurea-studio-1.0.1-x86_64.AppImage
 
     # Portable tarball
-    tar -xzf aurea-studio-v1.0.0-x86_64-unknown-linux-gnu.tar.gz
+    tar -xzf aurea-studio-v1.0.1-x86_64-unknown-linux-gnu.tar.gz
 
 FFmpeg is a system dependency. Piper and the voices are downloaded from inside the app (Voices tab, or `piper install` / `voices download`). The release artifacts are built on Ubuntu 24.04. There is no auto-update in v1.
 
