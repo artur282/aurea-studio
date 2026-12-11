@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Aurea Studio
+GenericName=Audiobook preparation
+Comment=Convert EPUB and text PDF books into local Ogg/Opus audiobooks with Piper
+Exec=aurea-studio ui
+TryExec=aurea-studio
+Icon=aurea-studio
+Terminal=false
+Categories=AudioVideo;Audio;Utility;
+Keywords=audiobook;epub;pdf;piper;text-to-speech;tts;
+StartupNotify=true

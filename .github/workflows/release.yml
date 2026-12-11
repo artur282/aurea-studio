@@ -17,12 +17,17 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build
         run: cargo build --release -p aurea-studio
-      - name: Package
+      - name: Packaging tools
         run: |
-          mkdir -p dist
-          tar -C target/release -czf "dist/aurea-studio-${{ github.ref_name }}-x86_64-unknown-linux-gnu.tar.gz" aurea-studio
-          cd dist
-          sha256sum * > SHA256SUMS
+          sudo apt-get update
+          sudo apt-get install -y dpkg-dev
+          curl -fsSL -o "$RUNNER_TEMP/appimagetool" \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x "$RUNNER_TEMP/appimagetool"
+      - name: Package
+        env:
+          APPIMAGETOOL: ${{ runner.temp }}/appimagetool
+        run: ./scripts/package.sh "${{ github.ref_name }}"
       - uses: actions/upload-artifact@v4
         with:
           name: aurea-studio-dist

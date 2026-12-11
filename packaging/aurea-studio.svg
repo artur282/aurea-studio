@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Aurea Studio">
+  <rect width="256" height="256" rx="56" fill="#111827"/>
+  <path d="M56 66c20-8 42-8 64 4v120c-22-12-44-12-64-4z" fill="#f9fafb"/>
+  <path d="M136 70c22-12 44-12 64-4v120c-20-8-42-8-64 4z" fill="#e5e7eb"/>
+  <path d="M128 66v124" stroke="#9ca3af" stroke-width="8"/>
+  <path d="M92 108v40M112 96v64M152 104v48M172 116v24" stroke="#f59e0b" stroke-width="10" stroke-linecap="round"/>
+</svg>

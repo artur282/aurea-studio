@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.artur282.AureaStudio</id>
+  <name>Aurea Studio</name>
+  <summary>Prepare local audiobooks from EPUB and text PDF books</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <description>
+    <p>
+      Aurea Studio imports EPUB and text PDF books, splits them into chapters and
+      sentences, synthesizes with local Piper voices and encodes Ogg/Opus with
+      FFmpeg. The exported bundle includes sentence marks for read-along.
+    </p>
+    <p>No cloud, no account and no telemetry.</p>
+  </description>
+  <launchable type="desktop-id">aurea-studio.desktop</launchable>
+  <url type="homepage">https://github.com/artur282/aurea-studio</url>
+  <url type="bugtracker">https://github.com/artur282/aurea-studio/issues</url>
+  <categories>
+    <category>AudioVideo</category>
+    <category>Audio</category>
+    <category>Utility</category>
+  </categories>
+  <releases>
+    <release version="1.0.0" date="2026-12-11"/>
+  </releases>
+</component>

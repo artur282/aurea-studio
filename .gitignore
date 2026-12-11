@@ -16,3 +16,6 @@
 # Local workflow artifacts
 .atl/
 odd/
+
+# Release artifacts
+dist/
