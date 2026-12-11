@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>io.github.artur282.AureaStudio</id>
+  <id>io.github.artur282.aureastudio</id>
   <name>Aurea Studio</name>
   <summary>Prepare local audiobooks from EPUB and text PDF books</summary>
   <metadata_license>CC0-1.0</metadata_license>
@@ -13,7 +13,7 @@
     </p>
     <p>No cloud, no account and no telemetry.</p>
   </description>
-  <launchable type="desktop-id">aurea-studio.desktop</launchable>
+  <launchable type="desktop-id">io.github.artur282.aureastudio.desktop</launchable>
   <url type="homepage">https://github.com/artur282/aurea-studio</url>
   <url type="bugtracker">https://github.com/artur282/aurea-studio/issues</url>
   <categories>
