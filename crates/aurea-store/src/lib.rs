@@ -1,14 +1,945 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
+//! SQLite persistence for the Aurea Studio library.
+//!
+//! The schema mirrors `docs/plans/03-aurea-studio.md` §4.5. Every operation
+//! maps database failures to [`CoreError`] with context; no query is unwrapped.
+
+use std::fmt::Display;
+use std::path::{Path, PathBuf};
+
+use aurea_core::text::split_chapter;
+use aurea_core::{
+    now_rfc3339, Book, Chapter, CoreError, Id, ImportedChapter, Job, JobChapter, JobStatus,
+    Sentence, Voice,
+};
+use rusqlite::{params, Connection, OptionalExtension, Row};
+
+const SCHEMA_VERSION: i64 = 1;
+
+/// A SQLite-backed library store.
+pub struct Store {
+    connection: Connection,
+}
+
+impl Store {
+    /// Opens (or creates) a database file, creating parent directories.
+    pub fn open(path: &Path) -> Result<Self, CoreError> {
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)?;
+            }
+        }
+        let connection = Connection::open(path)
+            .map_err(|error| storage("opening the library database", error))?;
+        Self::from_connection(connection, true)
+    }
+
+    /// Opens a fresh in-memory database, useful for tests and previews.
+    pub fn open_in_memory() -> Result<Self, CoreError> {
+        let connection = Connection::open_in_memory()
+            .map_err(|error| storage("opening an in-memory database", error))?;
+        Self::from_connection(connection, false)
+    }
+
+    fn from_connection(connection: Connection, file_backed: bool) -> Result<Self, CoreError> {
+        connection
+            .execute_batch("PRAGMA foreign_keys = ON;")
+            .map_err(|error| storage("enabling foreign keys", error))?;
+        if file_backed {
+            let _ = connection.execute_batch("PRAGMA journal_mode = WAL;");
+        }
+        let mut store = Self { connection };
+        store.migrate()?;
+        Ok(store)
+    }
+
+    /// Applies pending migrations. It is idempotent.
+    pub fn migrate(&mut self) -> Result<(), CoreError> {
+        let version: i64 = self
+            .connection
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .map_err(|error| storage("reading the schema version", error))?;
+        if version >= SCHEMA_VERSION {
+            return Ok(());
+        }
+        let transaction = self
+            .connection
+            .transaction()
+            .map_err(|error| storage("starting the migration", error))?;
+        transaction
+            .execute_batch(
+                r#"
+CREATE TABLE IF NOT EXISTS books (
+  id TEXT PRIMARY KEY, title TEXT NOT NULL, author TEXT, language TEXT,
+  cover_path TEXT, source_path TEXT NOT NULL, source_hash TEXT NOT NULL,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_books_source_hash ON books(source_hash);
+CREATE TABLE IF NOT EXISTS chapters (
+  id TEXT PRIMARY KEY,
+  book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+  "index" INTEGER NOT NULL, title TEXT NOT NULL,
+  start_sentence INTEGER, end_sentence INTEGER,
+  UNIQUE(book_id, "index")
+);
+CREATE TABLE IF NOT EXISTS sentences (
+  id TEXT PRIMARY KEY,
+  chapter_id TEXT NOT NULL REFERENCES chapters(id) ON DELETE CASCADE,
+  "index" INTEGER NOT NULL, text TEXT NOT NULL, char_count INTEGER NOT NULL,
+  UNIQUE(chapter_id, "index")
+);
+CREATE INDEX IF NOT EXISTS idx_sentences_chapter ON sentences(chapter_id, "index");
+CREATE TABLE IF NOT EXISTS voices (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, language TEXT NOT NULL,
+  quality TEXT NOT NULL, path TEXT NOT NULL, sample_rate INTEGER NOT NULL,
+  installed_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS jobs (
+  id TEXT PRIMARY KEY,
+  book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+  voice_id TEXT NOT NULL, speed REAL NOT NULL, status TEXT NOT NULL,
+  progress REAL NOT NULL, output_dir TEXT NOT NULL, error TEXT,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
+CREATE TABLE IF NOT EXISTS job_chapters (
+  job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+  chapter_id TEXT NOT NULL REFERENCES chapters(id) ON DELETE CASCADE,
+  status TEXT NOT NULL, audio_path TEXT, duration_ms INTEGER,
+  PRIMARY KEY(job_id, chapter_id)
+);
+CREATE TABLE IF NOT EXISTS devices (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, last_export_at TEXT
+);
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+"#,
+            )
+            .map_err(|error| storage("creating the schema", error))?;
+        transaction
+            .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))
+            .map_err(|error| storage("recording the schema version", error))?;
+        transaction
+            .commit()
+            .map_err(|error| storage("committing the migration", error))?;
+        Ok(())
+    }
+
+    // --- books -----------------------------------------------------------
+
+    /// Inserts a book with its chapters and split sentences in one transaction.
+    pub fn insert_book(
+        &mut self,
+        book: &Book,
+        chapters: &[ImportedChapter],
+        language: &str,
+    ) -> Result<(), CoreError> {
+        if self.find_book_by_hash(&book.source_hash)?.is_some() {
+            return Err(CoreError::Duplicate(
+                "this book is already in the library".to_owned(),
+            ));
+        }
+        let transaction = self
+            .connection
+            .transaction()
+            .map_err(|error| storage("starting the book transaction", error))?;
+        transaction
+            .execute(
+                "INSERT INTO books (id, title, author, language, cover_path, source_path, source_hash, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    book.id.as_str(),
+                    book.title,
+                    book.author,
+                    book.language,
+                    book.cover_path.as_ref().map(|path| path_to_string(path)),
+                    path_to_string(&book.source_path),
+                    book.source_hash,
+                    book.created_at,
+                    book.updated_at,
+                ],
+            )
+            .map_err(|error| duplicate_or(error, "inserting the book"))?;
+
+        let mut global_sentence: u32 = 0;
+        for (position, chapter) in chapters.iter().enumerate() {
+            let chapter_id = Id::new();
+            let sentences = split_chapter(&chapter.paragraphs, language);
+            let first = sentences.first().map(|_| global_sentence);
+            let last = sentences
+                .last()
+                .map(|_| global_sentence + sentences.len() as u32 - 1);
+            transaction
+                .execute(
+                    r#"INSERT INTO chapters (id, book_id, "index", title, start_sentence, end_sentence)
+                       VALUES (?1, ?2, ?3, ?4, ?5, ?6)"#,
+                    params![
+                        chapter_id.as_str(),
+                        book.id.as_str(),
+                        position as i64,
+                        chapter.title,
+                        first,
+                        last,
+                    ],
+                )
+                .map_err(|error| storage("inserting a chapter", error))?;
+            for (index, sentence) in sentences.iter().enumerate() {
+                transaction
+                    .execute(
+                        r#"INSERT INTO sentences (id, chapter_id, "index", text, char_count)
+                           VALUES (?1, ?2, ?3, ?4, ?5)"#,
+                        params![
+                            Id::new().as_str(),
+                            chapter_id.as_str(),
+                            index as i64,
+                            sentence,
+                            sentence.chars().count() as i64,
+                        ],
+                    )
+                    .map_err(|error| storage("inserting a sentence", error))?;
+            }
+            global_sentence += sentences.len() as u32;
+        }
+        transaction
+            .commit()
+            .map_err(|error| storage("committing the book", error))?;
+        Ok(())
+    }
+
+    pub fn find_book_by_hash(&self, hash: &str) -> Result<Option<Book>, CoreError> {
+        self.connection
+            .query_row(
+                "SELECT id, title, author, language, cover_path, source_path, source_hash, created_at, updated_at
+                 FROM books WHERE source_hash = ?1",
+                params![hash],
+                book_from_row,
+            )
+            .optional()
+            .map_err(|error| storage("looking up a book by hash", error))
+    }
+
+    pub fn get_book(&self, id: &Id) -> Result<Option<Book>, CoreError> {
+        self.connection
+            .query_row(
+                "SELECT id, title, author, language, cover_path, source_path, source_hash, created_at, updated_at
+                 FROM books WHERE id = ?1",
+                params![id.as_str()],
+                book_from_row,
+            )
+            .optional()
+            .map_err(|error| storage("loading a book", error))
+    }
+
+    pub fn list_books(&self) -> Result<Vec<Book>, CoreError> {
+        let mut statement = self
+            .connection
+            .prepare(
+                "SELECT id, title, author, language, cover_path, source_path, source_hash, created_at, updated_at
+                 FROM books ORDER BY created_at DESC, id DESC",
+            )
+            .map_err(|error| storage("preparing the book list", error))?;
+        let rows = statement
+            .query_map([], book_from_row)
+            .map_err(|error| storage("listing books", error))?;
+        collect(rows)
+    }
+
+    pub fn chapters(&self, book_id: &Id) -> Result<Vec<Chapter>, CoreError> {
+        let mut statement = self
+            .connection
+            .prepare(
+                r#"SELECT id, book_id, "index", title, start_sentence, end_sentence
+                   FROM chapters WHERE book_id = ?1 ORDER BY "index""#,
+            )
+            .map_err(|error| storage("preparing the chapter list", error))?;
+        let rows = statement
+            .query_map(params![book_id.as_str()], chapter_from_row)
+            .map_err(|error| storage("listing chapters", error))?;
+        collect(rows)
+    }
+
+    pub fn sentences(&self, chapter_id: &Id) -> Result<Vec<Sentence>, CoreError> {
+        let mut statement = self
+            .connection
+            .prepare(
+                r#"SELECT id, chapter_id, "index", text, char_count
+                   FROM sentences WHERE chapter_id = ?1 ORDER BY "index""#,
+            )
+            .map_err(|error| storage("preparing the sentence list", error))?;
+        let rows = statement
+            .query_map(params![chapter_id.as_str()], sentence_from_row)
+            .map_err(|error| storage("listing sentences", error))?;
+        collect(rows)
+    }
+
+    pub fn book_sentences(&self, book_id: &Id) -> Result<Vec<(Chapter, Vec<Sentence>)>, CoreError> {
+        let mut result = Vec::new();
+        for chapter in self.chapters(book_id)? {
+            let sentences = self.sentences(&chapter.id)?;
+            result.push((chapter, sentences));
+        }
+        Ok(result)
+    }
+
+    pub fn delete_book(&mut self, id: &Id) -> Result<bool, CoreError> {
+        let deleted = self
+            .connection
+            .execute("DELETE FROM books WHERE id = ?1", params![id.as_str()])
+            .map_err(|error| storage("deleting a book", error))?;
+        Ok(deleted > 0)
+    }
+
+    pub fn set_book_cover(
+        &mut self,
+        id: &Id,
+        cover_path: Option<&Path>,
+        updated_at: &str,
+    ) -> Result<(), CoreError> {
+        let updated = self
+            .connection
+            .execute(
+                "UPDATE books SET cover_path = ?1, updated_at = ?2 WHERE id = ?3",
+                params![cover_path.map(path_to_string), updated_at, id.as_str()],
+            )
+            .map_err(|error| storage("updating the cover path", error))?;
+        if updated == 0 {
+            return Err(CoreError::NotFound(format!("book {id}")));
+        }
+        Ok(())
+    }
+
+    // --- voices ----------------------------------------------------------
+
+    pub fn upsert_voice(&mut self, voice: &Voice) -> Result<(), CoreError> {
+        self.connection
+            .execute(
+                "INSERT INTO voices (id, name, language, quality, path, sample_rate, installed_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                 ON CONFLICT(id) DO UPDATE SET
+                   name = excluded.name, language = excluded.language, quality = excluded.quality,
+                   path = excluded.path, sample_rate = excluded.sample_rate, installed_at = excluded.installed_at",
+                params![
+                    voice.id,
+                    voice.name,
+                    voice.language,
+                    voice.quality,
+                    path_to_string(&voice.path),
+                    voice.sample_rate,
+                    voice.installed_at,
+                ],
+            )
+            .map_err(|error| storage("saving a voice", error))?;
+        Ok(())
+    }
+
+    pub fn list_voices(&self) -> Result<Vec<Voice>, CoreError> {
+        let mut statement = self
+            .connection
+            .prepare(
+                "SELECT id, name, language, quality, path, sample_rate, installed_at
+                 FROM voices ORDER BY language, name",
+            )
+            .map_err(|error| storage("preparing the voice list", error))?;
+        let rows = statement
+            .query_map([], voice_from_row)
+            .map_err(|error| storage("listing voices", error))?;
+        collect(rows)
+    }
+
+    pub fn get_voice(&self, id: &str) -> Result<Option<Voice>, CoreError> {
+        self.connection
+            .query_row(
+                "SELECT id, name, language, quality, path, sample_rate, installed_at
+                 FROM voices WHERE id = ?1",
+                params![id],
+                voice_from_row,
+            )
+            .optional()
+            .map_err(|error| storage("loading a voice", error))
+    }
+
+    pub fn remove_voice(&mut self, id: &str) -> Result<bool, CoreError> {
+        let deleted = self
+            .connection
+            .execute("DELETE FROM voices WHERE id = ?1", params![id])
+            .map_err(|error| storage("removing a voice", error))?;
+        Ok(deleted > 0)
+    }
+
+    // --- jobs ------------------------------------------------------------
+
+    pub fn insert_job(&mut self, job: &Job) -> Result<(), CoreError> {
+        self.connection
+            .execute(
+                "INSERT INTO jobs (id, book_id, voice_id, speed, status, progress, output_dir, error, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                params![
+                    job.id.as_str(),
+                    job.book_id.as_str(),
+                    job.voice_id,
+                    job.speed,
+                    job.status.as_str(),
+                    job.progress,
+                    path_to_string(&job.output_dir),
+                    job.error,
+                    job.created_at,
+                    job.updated_at,
+                ],
+            )
+            .map_err(|error| storage("inserting a job", error))?;
+        Ok(())
+    }
+
+    pub fn update_job(&mut self, job: &Job) -> Result<(), CoreError> {
+        let stored = self
+            .get_job(&job.id)?
+            .ok_or_else(|| CoreError::NotFound(format!("job {}", job.id)))?;
+        if stored.status != job.status {
+            stored
+                .status
+                .can_transition_to(job.status)
+                .then_some(())
+                .ok_or_else(|| {
+                    CoreError::InvalidInput(format!(
+                        "cannot move a job from '{}' to '{}'",
+                        stored.status, job.status
+                    ))
+                })?;
+        }
+        let updated = self
+            .connection
+            .execute(
+                "UPDATE jobs SET book_id = ?1, voice_id = ?2, speed = ?3, status = ?4,
+                 progress = ?5, output_dir = ?6, error = ?7, created_at = ?8, updated_at = ?9
+                 WHERE id = ?10",
+                params![
+                    job.book_id.as_str(),
+                    job.voice_id,
+                    job.speed,
+                    job.status.as_str(),
+                    job.progress,
+                    path_to_string(&job.output_dir),
+                    job.error,
+                    job.created_at,
+                    job.updated_at,
+                    job.id.as_str(),
+                ],
+            )
+            .map_err(|error| storage("updating a job", error))?;
+        if updated == 0 {
+            return Err(CoreError::NotFound(format!("job {}", job.id)));
+        }
+        Ok(())
+    }
+
+    pub fn set_job_progress(&mut self, id: &Id, progress: f32) -> Result<(), CoreError> {
+        if progress.is_nan() {
+            return Err(CoreError::InvalidInput(
+                "job progress cannot be NaN".to_owned(),
+            ));
+        }
+        let progress = progress.clamp(0.0, 1.0);
+        let updated = self
+            .connection
+            .execute(
+                "UPDATE jobs SET progress = ?1, updated_at = ?2 WHERE id = ?3",
+                params![progress, now_rfc3339(), id.as_str()],
+            )
+            .map_err(|error| storage("updating job progress", error))?;
+        if updated == 0 {
+            return Err(CoreError::NotFound(format!("job {id}")));
+        }
+        Ok(())
+    }
+
+    pub fn get_job(&self, id: &Id) -> Result<Option<Job>, CoreError> {
+        self.connection
+            .query_row(
+                "SELECT id, book_id, voice_id, speed, status, progress, output_dir, error, created_at, updated_at
+                 FROM jobs WHERE id = ?1",
+                params![id.as_str()],
+                job_from_row,
+            )
+            .optional()
+            .map_err(|error| storage("loading a job", error))
+    }
+
+    pub fn list_jobs(&self) -> Result<Vec<Job>, CoreError> {
+        let mut statement = self
+            .connection
+            .prepare(
+                "SELECT id, book_id, voice_id, speed, status, progress, output_dir, error, created_at, updated_at
+                 FROM jobs ORDER BY created_at DESC, id DESC",
+            )
+            .map_err(|error| storage("preparing the job list", error))?;
+        let rows = statement
+            .query_map([], job_from_row)
+            .map_err(|error| storage("listing jobs", error))?;
+        collect(rows)
+    }
+
+    pub fn list_jobs_for_book(&self, book_id: &Id) -> Result<Vec<Job>, CoreError> {
+        let mut statement = self
+            .connection
+            .prepare(
+                "SELECT id, book_id, voice_id, speed, status, progress, output_dir, error, created_at, updated_at
+                 FROM jobs WHERE book_id = ?1 ORDER BY created_at DESC, id DESC",
+            )
+            .map_err(|error| storage("preparing the book job list", error))?;
+        let rows = statement
+            .query_map(params![book_id.as_str()], job_from_row)
+            .map_err(|error| storage("listing book jobs", error))?;
+        collect(rows)
+    }
+
+    pub fn upsert_job_chapter(&mut self, chapter: &JobChapter) -> Result<(), CoreError> {
+        self.connection
+            .execute(
+                "INSERT INTO job_chapters (job_id, chapter_id, status, audio_path, duration_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(job_id, chapter_id) DO UPDATE SET
+                   status = excluded.status, audio_path = excluded.audio_path, duration_ms = excluded.duration_ms",
+                params![
+                    chapter.job_id.as_str(),
+                    chapter.chapter_id.as_str(),
+                    chapter.status.as_str(),
+                    chapter.audio_path.as_ref().map(|path| path_to_string(path)),
+                    chapter.duration_ms,
+                ],
+            )
+            .map_err(|error| storage("saving a job chapter", error))?;
+        Ok(())
+    }
+
+    pub fn job_chapters(&self, job_id: &Id) -> Result<Vec<JobChapter>, CoreError> {
+        let mut statement = self
+            .connection
+            .prepare(
+                r#"SELECT jc.job_id, jc.chapter_id, jc.status, jc.audio_path, jc.duration_ms
+                   FROM job_chapters jc
+                   JOIN chapters c ON c.id = jc.chapter_id
+                   WHERE jc.job_id = ?1 ORDER BY c."index""#,
+            )
+            .map_err(|error| storage("preparing the job chapter list", error))?;
+        let rows = statement
+            .query_map(params![job_id.as_str()], job_chapter_from_row)
+            .map_err(|error| storage("listing job chapters", error))?;
+        collect(rows)
+    }
+
+    pub fn recover_interrupted_jobs(&mut self) -> Result<usize, CoreError> {
+        let now = now_rfc3339();
+        let transaction = self
+            .connection
+            .transaction()
+            .map_err(|error| storage("starting job recovery", error))?;
+        transaction
+            .execute(
+                "UPDATE job_chapters SET status = 'paused' WHERE status = 'running'",
+                [],
+            )
+            .map_err(|error| storage("pausing running job chapters", error))?;
+        let moved = transaction
+            .execute(
+                "UPDATE jobs SET status = 'paused', updated_at = ?1 WHERE status = 'running'",
+                params![now],
+            )
+            .map_err(|error| storage("pausing running jobs", error))?;
+        transaction
+            .commit()
+            .map_err(|error| storage("committing job recovery", error))?;
+        Ok(moved)
+    }
+
+    // --- settings --------------------------------------------------------
+
+    pub fn get_setting(&self, key: &str) -> Result<Option<String>, CoreError> {
+        self.connection
+            .query_row(
+                "SELECT value FROM settings WHERE key = ?1",
+                params![key],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| storage("reading a setting", error))
+    }
+
+    pub fn set_setting(&mut self, key: &str, value: &str) -> Result<(), CoreError> {
+        self.connection
+            .execute(
+                "INSERT INTO settings (key, value) VALUES (?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![key, value],
+            )
+            .map_err(|error| storage("writing a setting", error))?;
+        Ok(())
+    }
+}
+
+fn storage(context: &str, error: impl Display) -> CoreError {
+    CoreError::Storage(format!("{context}: {error}"))
+}
+
+fn duplicate_or(error: rusqlite::Error, context: &str) -> CoreError {
+    let text = error.to_string();
+    if text.contains("UNIQUE") || text.contains("unique") {
+        CoreError::Duplicate("this book is already in the library".to_owned())
+    } else {
+        storage(context, error)
+    }
+}
+
+fn path_to_string(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
+fn optional_path(row: &Row<'_>, index: usize) -> rusqlite::Result<Option<PathBuf>> {
+    let value: Option<String> = row.get(index)?;
+    Ok(value.map(PathBuf::from))
+}
+
+fn status_from_row(row: &Row<'_>, index: usize) -> rusqlite::Result<JobStatus> {
+    let value: String = row.get(index)?;
+    JobStatus::parse(&value).ok_or_else(|| {
+        rusqlite::Error::InvalidColumnType(
+            index,
+            format!("unknown job status '{value}'"),
+            rusqlite::types::Type::Text,
+        )
+    })
+}
+
+fn book_from_row(row: &Row<'_>) -> rusqlite::Result<Book> {
+    Ok(Book {
+        id: Id::from(row.get::<_, String>(0)?),
+        title: row.get(1)?,
+        author: row.get(2)?,
+        language: row.get(3)?,
+        cover_path: optional_path(row, 4)?,
+        source_path: PathBuf::from(row.get::<_, String>(5)?),
+        source_hash: row.get(6)?,
+        created_at: row.get(7)?,
+        updated_at: row.get(8)?,
+    })
+}
+
+fn chapter_from_row(row: &Row<'_>) -> rusqlite::Result<Chapter> {
+    Ok(Chapter {
+        id: Id::from(row.get::<_, String>(0)?),
+        book_id: Id::from(row.get::<_, String>(1)?),
+        index: row.get::<_, i64>(2)? as u32,
+        title: row.get(3)?,
+        start_sentence: row.get::<_, Option<i64>>(4)?.map(|value| value as u32),
+        end_sentence: row.get::<_, Option<i64>>(5)?.map(|value| value as u32),
+    })
+}
+
+fn sentence_from_row(row: &Row<'_>) -> rusqlite::Result<Sentence> {
+    Ok(Sentence {
+        id: Id::from(row.get::<_, String>(0)?),
+        chapter_id: Id::from(row.get::<_, String>(1)?),
+        index: row.get::<_, i64>(2)? as u32,
+        text: row.get(3)?,
+        char_count: row.get::<_, i64>(4)? as u32,
+    })
+}
+
+fn voice_from_row(row: &Row<'_>) -> rusqlite::Result<Voice> {
+    Ok(Voice {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        language: row.get(2)?,
+        quality: row.get(3)?,
+        path: PathBuf::from(row.get::<_, String>(4)?),
+        sample_rate: row.get::<_, i64>(5)? as u32,
+        installed_at: row.get(6)?,
+    })
+}
+
+fn job_from_row(row: &Row<'_>) -> rusqlite::Result<Job> {
+    Ok(Job {
+        id: Id::from(row.get::<_, String>(0)?),
+        book_id: Id::from(row.get::<_, String>(1)?),
+        voice_id: row.get(2)?,
+        speed: row.get::<_, f64>(3)? as f32,
+        status: status_from_row(row, 4)?,
+        progress: row.get::<_, f64>(5)? as f32,
+        output_dir: PathBuf::from(row.get::<_, String>(6)?),
+        error: row.get(7)?,
+        created_at: row.get(8)?,
+        updated_at: row.get(9)?,
+    })
+}
+
+fn job_chapter_from_row(row: &Row<'_>) -> rusqlite::Result<JobChapter> {
+    Ok(JobChapter {
+        job_id: Id::from(row.get::<_, String>(0)?),
+        chapter_id: Id::from(row.get::<_, String>(1)?),
+        status: status_from_row(row, 2)?,
+        audio_path: optional_path(row, 3)?,
+        duration_ms: row.get(4)?,
+    })
+}
+
+fn collect<T>(
+    rows: rusqlite::MappedRows<'_, impl FnMut(&Row<'_>) -> rusqlite::Result<T>>,
+) -> Result<Vec<T>, CoreError> {
+    let mut values = Vec::new();
+    for row in rows {
+        values.push(row.map_err(|error| storage("reading a row", error))?);
+    }
+    Ok(values)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
+
+    fn sample_book(id: &str, hash: &str) -> Book {
+        Book {
+            id: Id::from(id),
+            title: "Cien años de soledad".to_owned(),
+            author: Some("Gabriel García Márquez".to_owned()),
+            language: Some("es".to_owned()),
+            cover_path: None,
+            source_path: PathBuf::from("/library/source.epub"),
+            source_hash: hash.to_owned(),
+            created_at: "2026-12-11T10:00:00.000Z".to_owned(),
+            updated_at: "2026-12-11T10:00:00.000Z".to_owned(),
+        }
+    }
+
+    fn sample_chapters() -> Vec<ImportedChapter> {
+        vec![
+            ImportedChapter {
+                title: "Uno".to_owned(),
+                paragraphs: vec![
+                    "El sol salió. Luego se fue.".to_owned(),
+                    "¿Volverá mañana?".to_owned(),
+                ],
+            },
+            ImportedChapter {
+                title: "Dos".to_owned(),
+                paragraphs: vec!["Una sola frase.".to_owned()],
+            },
+        ]
+    }
 
     #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
+    fn migrate_is_idempotent_and_records_the_version() {
+        let mut store = Store::open_in_memory().unwrap();
+        store.migrate().unwrap();
+        let version: i64 = store
+            .connection
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 1);
+    }
+
+    #[test]
+    fn inserts_a_book_with_split_sentences_in_order() {
+        let mut store = Store::open_in_memory().unwrap();
+        let book = sample_book("book-1", "hash-1");
+        store.insert_book(&book, &sample_chapters(), "es").unwrap();
+        let stored = store.get_book(&book.id).unwrap().unwrap();
+        assert_eq!(stored.title, book.title);
+        let chapters = store.chapters(&book.id).unwrap();
+        assert_eq!(chapters.len(), 2);
+        assert_eq!(chapters[0].index, 0);
+        assert_eq!(chapters[0].title, "Uno");
+        assert_eq!(chapters[0].start_sentence, Some(0));
+        assert_eq!(chapters[0].end_sentence, Some(2));
+        assert_eq!(chapters[1].start_sentence, Some(3));
+        let sentences = store.sentences(&chapters[0].id).unwrap();
+        assert_eq!(sentences.len(), 3);
+        assert_eq!(sentences[0].text, "El sol salió.");
+        assert_eq!(sentences[1].text, "Luego se fue.");
+        assert_eq!(sentences[2].text, "¿Volverá mañana?");
+        assert_eq!(
+            sentences[2].char_count,
+            "¿Volverá mañana?".chars().count() as u32
+        );
+    }
+
+    #[test]
+    fn rejects_a_duplicate_source_hash() {
+        let mut store = Store::open_in_memory().unwrap();
+        let book = sample_book("book-1", "same-hash");
+        store.insert_book(&book, &sample_chapters(), "es").unwrap();
+        let second = sample_book("book-2", "same-hash");
+        let error = store
+            .insert_book(&second, &sample_chapters(), "es")
+            .unwrap_err();
+        assert!(matches!(error, CoreError::Duplicate(_)));
+        assert_eq!(store.list_books().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn deletes_a_book_and_cascades() {
+        let mut store = Store::open_in_memory().unwrap();
+        let book = sample_book("book-1", "hash-1");
+        store.insert_book(&book, &sample_chapters(), "es").unwrap();
+        let chapters = store.chapters(&book.id).unwrap();
+        assert!(store.delete_book(&book.id).unwrap());
+        assert!(!store.delete_book(&book.id).unwrap());
+        assert!(store.chapters(&book.id).unwrap().is_empty());
+        assert!(store.sentences(&chapters[0].id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn books_are_listed_newest_first() {
+        let mut store = Store::open_in_memory().unwrap();
+        let mut older = sample_book("book-1", "hash-1");
+        older.created_at = "2026-12-10T10:00:00.000Z".to_owned();
+        let newer = sample_book("book-2", "hash-2");
+        store.insert_book(&older, &sample_chapters(), "es").unwrap();
+        store.insert_book(&newer, &sample_chapters(), "es").unwrap();
+        let books = store.list_books().unwrap();
+        assert_eq!(books[0].id.as_str(), "book-2");
+        assert_eq!(books[1].id.as_str(), "book-1");
+    }
+
+    fn sample_job() -> Job {
+        Job {
+            id: Id::from("job-1"),
+            book_id: Id::from("book-1"),
+            voice_id: "es_ES-sharvard-medium".to_owned(),
+            speed: 1.0,
+            status: JobStatus::Queued,
+            progress: 0.0,
+            output_dir: PathBuf::from("/output/book"),
+            error: None,
+            created_at: "2026-12-11T10:00:00.000Z".to_owned(),
+            updated_at: "2026-12-11T10:00:00.000Z".to_owned(),
+        }
+    }
+
+    #[test]
+    fn enforces_job_transitions_and_progress() {
+        let mut store = Store::open_in_memory().unwrap();
+        let book = sample_book("book-1", "hash-1");
+        store.insert_book(&book, &sample_chapters(), "es").unwrap();
+        let mut job = sample_job();
+        store.insert_job(&job).unwrap();
+        job.status = JobStatus::Running;
+        store.update_job(&job).unwrap();
+        job.status = JobStatus::Completed;
+        store.update_job(&job).unwrap();
+        job.status = JobStatus::Running;
+        let error = store.update_job(&job).unwrap_err();
+        assert!(matches!(error, CoreError::InvalidInput(_)));
+        assert_eq!(
+            store.get_job(&job.id).unwrap().unwrap().status,
+            JobStatus::Completed
+        );
+        let error = store.set_job_progress(&job.id, f32::NAN).unwrap_err();
+        assert!(matches!(error, CoreError::InvalidInput(_)));
+        store.set_job_progress(&job.id, 1.7).unwrap();
+        assert_eq!(store.get_job(&job.id).unwrap().unwrap().progress, 1.0);
+        let missing = store.set_job_progress(&Id::from("nope"), 0.5).unwrap_err();
+        assert!(matches!(missing, CoreError::NotFound(_)));
+    }
+
+    #[test]
+    fn recovers_interrupted_jobs() {
+        let mut store = Store::open_in_memory().unwrap();
+        let book = sample_book("book-1", "hash-1");
+        store.insert_book(&book, &sample_chapters(), "es").unwrap();
+        let mut job = sample_job();
+        store.insert_job(&job).unwrap();
+        job.status = JobStatus::Running;
+        store.update_job(&job).unwrap();
+        assert_eq!(store.recover_interrupted_jobs().unwrap(), 1);
+        assert_eq!(
+            store.get_job(&job.id).unwrap().unwrap().status,
+            JobStatus::Paused
+        );
+        assert_eq!(store.recover_interrupted_jobs().unwrap(), 0);
+    }
+
+    #[test]
+    fn stores_and_orders_job_chapters() {
+        let mut store = Store::open_in_memory().unwrap();
+        let book = sample_book("book-1", "hash-1");
+        store.insert_book(&book, &sample_chapters(), "es").unwrap();
+        let chapters = store.chapters(&book.id).unwrap();
+        let job = sample_job();
+        store.insert_job(&job).unwrap();
+        for chapter in chapters.iter().rev() {
+            store
+                .upsert_job_chapter(&JobChapter {
+                    job_id: job.id.clone(),
+                    chapter_id: chapter.id.clone(),
+                    status: JobStatus::Completed,
+                    audio_path: Some(PathBuf::from(format!("{}.opus", chapter.index))),
+                    duration_ms: Some(1_000),
+                })
+                .unwrap();
+        }
+        let stored = store.job_chapters(&job.id).unwrap();
+        assert_eq!(stored.len(), 2);
+        assert_eq!(stored[0].chapter_id, chapters[0].id);
+        assert_eq!(stored[1].chapter_id, chapters[1].id);
+    }
+
+    #[test]
+    fn upserts_lists_and_removes_voices() {
+        let mut store = Store::open_in_memory().unwrap();
+        let mut voice = Voice {
+            id: "es_ES-sharvard-medium".to_owned(),
+            name: "sharvard".to_owned(),
+            language: "es_ES".to_owned(),
+            quality: "medium".to_owned(),
+            path: PathBuf::from("/voices/sharvard"),
+            sample_rate: 22_050,
+            installed_at: "2026-12-11T10:00:00.000Z".to_owned(),
+        };
+        store.upsert_voice(&voice).unwrap();
+        voice.sample_rate = 16_000;
+        store.upsert_voice(&voice).unwrap();
+        let voices = store.list_voices().unwrap();
+        assert_eq!(voices.len(), 1);
+        assert_eq!(voices[0].sample_rate, 16_000);
+        assert!(store.get_voice(&voice.id).unwrap().is_some());
+        assert!(store.remove_voice(&voice.id).unwrap());
+        assert!(store.list_voices().unwrap().is_empty());
+    }
+
+    #[test]
+    fn stores_settings() {
+        let mut store = Store::open_in_memory().unwrap();
+        assert!(store.get_setting("theme").unwrap().is_none());
+        store.set_setting("theme", "dark").unwrap();
+        store.set_setting("theme", "light").unwrap();
+        assert_eq!(store.get_setting("theme").unwrap().unwrap(), "light");
+    }
+
+    #[test]
+    fn a_file_database_survives_reopen() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("library.db");
+        {
+            let mut store = Store::open(&path).unwrap();
+            let book = sample_book("book-1", "hash-1");
+            store.insert_book(&book, &sample_chapters(), "es").unwrap();
+            let journal: String = store
+                .connection
+                .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(journal.to_ascii_lowercase(), "wal");
+        }
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.list_books().unwrap().len(), 1);
+        assert_eq!(store.list_books().unwrap()[0].title, "Cien años de soledad");
+    }
+
+    #[test]
+    fn book_sentences_groups_chapters() {
+        let mut store = Store::open_in_memory().unwrap();
+        let book = sample_book("book-1", "hash-1");
+        store.insert_book(&book, &sample_chapters(), "es").unwrap();
+        let grouped = store.book_sentences(&book.id).unwrap();
+        assert_eq!(grouped.len(), 2);
+        assert_eq!(grouped[0].1.len(), 3);
+        assert_eq!(grouped[1].1.len(), 1);
     }
 }
