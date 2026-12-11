@@ -1,6 +1,6 @@
 # Aurea Studio roadmap
 
-**Status: M1–M8 complete for Linux (v1.1.0).** EPUB and text-PDF import, the SQLite library, app-managed Piper and voice downloads, the Piper/FFmpeg pipeline, sentence marks, resumable conversion, an egui/eframe desktop workshop with settings and export, an MCP stdio server, OS-keyring provider keys and Debian/AppImage/tarball packaging are implemented and covered by tests.
+**Status: M1–M8 complete for Linux (v1.2.0).** EPUB and text-PDF import, the SQLite library, app-managed Piper and voice downloads, the Piper/FFmpeg pipeline, sentence marks, resumable conversion, an egui/eframe desktop workshop with settings and export, an MCP stdio server, OS-keyring provider keys and Debian/AppImage/tarball packaging are implemented and covered by tests.
 
 ## Now
 
@@ -20,12 +20,12 @@
 - [x] Post-v1: OCR fallback for scanned PDFs through Poppler + Tesseract, with `--ocr-language`, `--no-ocr`, a real fixture and CI coverage (issue #17; ADR 0009).
 - [x] Post-v1: batch conversion with a language filter, a parent output folder, per-book JSON results and skip-existing bundles (issue #18).
 - [x] Post-v1: explicit update check against GitHub releases; it reports the URL and never downloads or installs (issue #19).
+- [x] Post-v1: peak waveform preview generated from `book.opus` with FFmpeg, cached beside the bundle, exposed through the CLI and drawn in the desktop book detail (issue #20; ADR 0010).
 
 ## Next
 
 - [ ] macOS and Windows builds, keyrings and Piper assets.
 - [ ] Bundled FFmpeg and a static/musl build for older distributions.
-- [ ] Waveform preview.
 - [ ] Direct Áurea camelCase sidecar interop.
 
 ## Known gaps
@@ -42,7 +42,6 @@
 
 - [ ] macOS and Windows builds.
 - [ ] Bundled Piper voices and FFmpeg.
-- [ ] Waveform preview.
 
 ## Out of scope for v1
 

@@ -5,6 +5,7 @@ use eframe::egui;
 use eframe::egui::{Color32, RichText};
 
 use aurea_core::{Book, CoreError, Job};
+use aurea_pipeline::waveform::Waveform;
 use aurea_pipeline::{Settings, Theme, Workspace};
 use aurea_tts::VoiceInfo;
 
@@ -12,7 +13,8 @@ use aurea_voices::{CatalogEntry, VoiceCatalog};
 
 use crate::convert::{start, ConvertHandle};
 use crate::downloads::{
-    start_catalog, start_export, start_piper_install, start_voice_download, TaskHandle, TaskOutcome,
+    start_catalog, start_export, start_piper_install, start_voice_download, start_waveform,
+    TaskHandle, TaskOutcome,
 };
 use crate::model::UiModel;
 
@@ -65,6 +67,10 @@ enum Action {
         destination: PathBuf,
         zip: bool,
     },
+    Waveform {
+        book_id: String,
+        refresh: bool,
+    },
     SaveSettings,
 }
 
@@ -85,6 +91,7 @@ struct StudioApp {
     catalog_reported: bool,
     export_path: String,
     output_path: String,
+    waveform: Option<(String, Waveform)>,
     settings: Settings,
     applied_theme: Theme,
     applied_scale: f32,
@@ -129,6 +136,7 @@ impl StudioApp {
             conversion_reported: false,
             export_path,
             output_path,
+            waveform: None,
             settings,
             applied_theme: Theme::System,
             applied_scale: 1.0,
@@ -232,6 +240,16 @@ impl StudioApp {
                     self.catalog_reported = false;
                     self.catalog_task =
                         Some(start_piper_install(self.model.workspace.clone(), false));
+                }
+            }
+            Action::Waveform { book_id, refresh } => {
+                if self.catalog_task.is_none() {
+                    self.catalog_reported = false;
+                    self.catalog_task = Some(start_waveform(
+                        self.model.workspace.clone(),
+                        aurea_core::Id::from(book_id),
+                        refresh,
+                    ));
                 }
             }
             Action::Export {
@@ -338,6 +356,14 @@ impl StudioApp {
                         .map(|zip| format!(" and {}", zip.display()))
                         .unwrap_or_default()
                 );
+            }
+            Some(Ok(TaskOutcome::Waveform { book_id, waveform })) => {
+                self.model.status = format!(
+                    "Waveform: {} bars, {:.1} min",
+                    waveform.buckets.len(),
+                    waveform.duration_ms as f64 / 60_000.0
+                );
+                self.waveform = Some((book_id.to_string(), waveform));
             }
             Some(Err(error)) => self.model.status = error,
             None => {}
@@ -526,16 +552,67 @@ impl StudioApp {
         }
 
         ui.separator();
+        ui.heading("Waveform");
+        let busy = self
+            .catalog_task
+            .as_ref()
+            .is_some_and(|handle| handle.snapshot().running);
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(!busy, egui::Button::new("Show waveform"))
+                .clicked()
+            {
+                self.apply(Action::Waveform {
+                    book_id: book.id.to_string(),
+                    refresh: false,
+                });
+            }
+            if ui
+                .add_enabled(!busy, egui::Button::new("Refresh"))
+                .clicked()
+            {
+                self.apply(Action::Waveform {
+                    book_id: book.id.to_string(),
+                    refresh: true,
+                });
+            }
+            ui.label(
+                RichText::new("Built from book.opus with FFmpeg")
+                    .small()
+                    .color(Color32::GRAY),
+            );
+        });
+        if let Some((book_id, waveform)) = &self.waveform {
+            if book_id == &book.id.to_string() {
+                let (rect, _) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width().min(640.0), 96.0),
+                    egui::Sense::hover(),
+                );
+                let painter = ui.painter();
+                let bars = waveform.buckets.len().max(1);
+                let width = rect.width() / bars as f32;
+                for (position, peak) in waveform.buckets.iter().enumerate() {
+                    let height = (rect.height() * f32::from(*peak) / 255.0).max(1.0);
+                    let left = rect.left() + position as f32 * width;
+                    painter.rect_filled(
+                        egui::Rect::from_min_max(
+                            egui::pos2(left, rect.bottom() - height),
+                            egui::pos2(left + (width * 0.8).max(1.0), rect.bottom()),
+                        ),
+                        0.0,
+                        Color32::from_rgb(90, 160, 220),
+                    );
+                }
+            }
+        }
+
+        ui.separator();
         ui.heading("Export");
         ui.add(
             egui::TextEdit::singleline(&mut self.export_path)
                 .hint_text("/media/usb or /path/to/export")
                 .desired_width(360.0),
         );
-        let busy = self
-            .catalog_task
-            .as_ref()
-            .is_some_and(|handle| handle.snapshot().running);
         ui.horizontal(|ui| {
             if ui
                 .add_enabled(!busy, egui::Button::new("Export folder"))

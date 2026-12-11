@@ -96,7 +96,16 @@ head -c 8820 /dev/zero >> "$out"
         r#"#!/usr/bin/env bash
 if [ "$1" = "--version" ]; then echo "ffmpeg version 7.0"; exit 0; fi
 out=""
-for arg in "$@"; do out="$arg"; done
+for arg in "$@"; do
+  if [ "$arg" = "pipe:1" ]; then
+    head -c 3200 /dev/zero
+    printf '\x00\x00\x80\x3f'
+    head -c 3200 /dev/zero
+    printf '\x00\x00\x80\x3f'
+    exit 0
+  fi
+  out="$arg"
+done
 printf 'fake-opus' > "$out"
 "#,
     )
@@ -319,6 +328,19 @@ fn import_convert_resume_and_delete() {
     let metadata = json_of(&std::fs::read_to_string(output_dir.join("metadata.json")).unwrap());
     assert_eq!(metadata["voice"], "es_ES-sharvard-medium");
     assert_eq!(metadata["chapters"], 2);
+
+    // The waveform is generated from the final Opus and cached beside it.
+    let waveform = cli(&data_dir, &bin, &["waveform", &book_id, "--json"]);
+    assert_eq!(waveform.code, 0, "stderr: {}", waveform.stderr);
+    let waveform = json_of(&waveform.stdout);
+    assert_eq!(waveform["duration_ms"], 200);
+    assert_eq!(waveform["buckets"], 600);
+    assert!(waveform["peaks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|peak| peak == 255));
+    assert!(output_dir.join("book.waveform.json").is_file());
 
     // A second conversion without --force refuses to overwrite.
     let refused = cli(&data_dir, &bin, &["convert", &book_id, "--json"]);

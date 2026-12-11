@@ -4,7 +4,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use aurea_core::Id;
-use aurea_pipeline::export::{export_to_folder, ExportSummary};
+use aurea_pipeline::export::{bundle_dir, export_to_folder, ExportSummary};
+use aurea_pipeline::waveform::{load_or_build, Waveform, DEFAULT_BUCKETS};
 use aurea_pipeline::{record_voice, Workspace};
 use aurea_tts::VoiceInfo;
 use aurea_voices::{CatalogEntry, DownloadProgress, VoiceCatalog};
@@ -16,6 +17,7 @@ pub enum TaskOutcome {
     Voice(VoiceInfo),
     Piper(PathBuf),
     Export(ExportSummary),
+    Waveform { book_id: Id, waveform: Waveform },
 }
 
 /// Snapshot of a background task for rendering.
@@ -69,6 +71,19 @@ pub fn start_piper_install(workspace: Workspace, force: bool) -> TaskHandle {
         let binary = aurea_voices::install_piper(&workspace.bin_dir(), force, &mut on_progress)
             .map_err(|error| error.to_string())?;
         Ok(TaskOutcome::Piper(binary))
+    })
+}
+
+/// Builds or refreshes the peak waveform of a converted bundle.
+pub fn start_waveform(workspace: Workspace, book_id: Id, refresh: bool) -> TaskHandle {
+    spawn("analyzing waveform", move |_state| {
+        let store = workspace.open_store().map_err(|error| error.to_string())?;
+        let (_, bundle) = bundle_dir(&store, &workspace.output_dir(), &book_id)
+            .map_err(|error| error.to_string())?;
+        let ffmpeg = aurea_tts::find_binary("ffmpeg").map_err(|error| error.to_string())?;
+        let waveform = load_or_build(&bundle, &ffmpeg, DEFAULT_BUCKETS, refresh)
+            .map_err(|error| error.to_string())?;
+        Ok(TaskOutcome::Waveform { book_id, waveform })
     })
 }
 

@@ -8,6 +8,7 @@
 pub mod export;
 pub mod services;
 pub mod settings;
+pub mod waveform;
 pub mod workspace;
 
 pub use aurea_import::ImportOptions;

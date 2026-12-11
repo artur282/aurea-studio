@@ -44,6 +44,16 @@ enum UpdateCommand {
 enum Command {
     /// Open the desktop workshop UI.
     Ui,
+    /// Build or refresh the peak waveform of a converted bundle.
+    Waveform {
+        book_id: String,
+        #[arg(long, default_value_t = 600)]
+        buckets: usize,
+        #[arg(long)]
+        refresh: bool,
+        #[arg(long)]
+        json: bool,
+    },
     /// Check the latest published release without installing it.
     Update {
         #[command(subcommand)]
@@ -359,6 +369,23 @@ async fn run(cli: Cli) -> Result<(), CliError> {
     match command {
         Command::Ui => {
             aurea_ui::run(workspace)?;
+            Ok(())
+        }
+        Command::Waveform {
+            book_id,
+            buckets,
+            refresh,
+            json,
+        } => {
+            commands::waveform::run(
+                &workspace,
+                commands::waveform::WaveformSettings {
+                    book_id,
+                    buckets,
+                    refresh,
+                    json,
+                },
+            )?;
             Ok(())
         }
         Command::Update {

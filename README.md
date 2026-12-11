@@ -8,7 +8,7 @@ Prepara tus audiolibros en el escritorio, con voces locales y sin nube, y pásal
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Status: M1–M8](https://img.shields.io/badge/status-M1%E2%80%93M8%20%C2%B7%20v1.0-brightgreen)](ROADMAP.md)
 
-> **Status: M1–M8 complete for Linux (v1.1.0), with post-v1 OCR, batch conversion and update checks.** EPUB and text-PDF import, scanned-PDF OCR (optional Poppler + Tesseract), the SQLite library, app-managed Piper and voice downloads, the Piper/FFmpeg pipeline, sentence marks, resumable conversion, batch conversion, an explicit update check, a desktop workshop (egui/eframe) with settings and export, an MCP stdio server and Debian/AppImage/tarball packaging all work and are covered by tests. Real end-to-end: the app downloaded Piper 1.2.0 and a Spanish voice, imported EPUB, text-PDF and scanned-PDF books, converted them and produced valid Ogg/Opus files plus per-sentence marks. GPUI was rejected after the G4 probe (ADR 0004). macOS and Windows remain out of scope for v1.
+> **Status: M1–M8 complete for Linux (v1.2.0), with post-v1 OCR, batch conversion, update checks and waveform previews.** EPUB and text-PDF import, scanned-PDF OCR (optional Poppler + Tesseract), the SQLite library, app-managed Piper and voice downloads, the Piper/FFmpeg pipeline, sentence marks, resumable conversion, batch conversion, an explicit update check, a peak waveform preview, a desktop workshop (egui/eframe) with settings and export, an MCP stdio server and Debian/AppImage/tarball packaging all work and are covered by tests. Real end-to-end: the app downloaded Piper 1.2.0 and a Spanish voice, imported EPUB, text-PDF and scanned-PDF books, converted them and produced valid Ogg/Opus files plus per-sentence marks. GPUI was rejected after the G4 probe (ADR 0004). macOS and Windows remain out of scope for v1.
 
 ## Why Aurea Studio
 
@@ -23,15 +23,15 @@ The target is Linux with an egui/eframe desktop shell. The CLI, the UI and the M
 - `aurea-import`: EPUB container, OPF metadata, spine reading order, cover extraction, HTML-to-paragraph extraction, DRM/encryption rejection, SHA-256 content hashes and a configurable size limit. PDF imports the text layer page by page (page fallback chapters, Info metadata, encrypted files rejected) and falls back to Poppler + Tesseract OCR when the PDF has no text layer (ADR 0009).
 - `aurea-store`: SQLite (bundled) migrations for the plan schema, books/chapters/sentences, voices, jobs and `job_chapters`, settings, cascade deletes and crash recovery (`running` jobs become `paused`).
 - `aurea-tts`: Piper subprocess with `--length_scale = 1 / speed`, FFmpeg Ogg/Opus encoding, real WAV frame durations, sentence marks, atomic output, cancellation and temp cleanup, voice folder inspection and local installation.
-- `aurea-pipeline`: one service layer (import, voice installation, conversion with job selection, resume cache, progress, assembly and metadata) shared by the CLI, the desktop UI and MCP.
+- `aurea-pipeline`: one service layer (import, voice installation, conversion with job selection, resume cache, progress, assembly, metadata, export and an optional peak waveform cache) shared by the CLI, the desktop UI and MCP.
 - `aurea-voices`: public voice catalog (Hugging Face), MD5-verified voice downloads and the app-managed Piper runtime download.
 - `aurea-ui`: egui/eframe desktop shell with library, EPUB/PDF import, convert with live progress and cancel, a voice catalog with in-app downloads, jobs, export and a settings screen (folders, defaults, keep-temp, theme and UI scale) persisted in SQLite.
 - `aurea-mcp`: MCP stdio server with `list_books`, `list_voices`, `job_status` (read), `convert_book` and `export_to_device` (`--allow-write`), built on `mcp-kit`.
-- CLI: `ui`, `import` (EPUB/PDF, `--ocr-language`, `--no-ocr`), `library list|show|delete`, `voices list|install|catalog|download`, `piper install|status`, `convert` (resume, `--force`, `--keep-temp`, `--json`, `--quiet`), `batch` (language filter, parent output folder, skip existing bundles), `export` (folder/zip/LAN), `jobs list|status`, `update check`, `mcp`, plus `providers list|test|set-key|delete-key`, `models`, `chat` and `version`.
+- CLI: `ui`, `import` (EPUB/PDF, `--ocr-language`, `--no-ocr`), `library list|show|delete`, `voices list|install|catalog|download`, `piper install|status`, `convert` (resume, `--force`, `--keep-temp`, `--json`, `--quiet`), `batch` (language filter, parent output folder, skip existing bundles), `waveform` (peak preview, cached), `export` (folder/zip/LAN), `jobs list|status`, `update check`, `mcp`, plus `providers list|test|set-key|delete-key`, `models`, `chat` and `version`.
 - AI core: provider types, async provider trait, registry, JSON config, built-in catalog, OS-keyring secret store (kernel keyutils on Linux) with an environment fallback, and OpenAI-compatible, Anthropic, Gemini and mock adapters. AI is optional; conversion never calls a model.
 - `mcp-kit`: tool registry with JSON Schema, read-only default, `--allow-write` guard and a JSON-RPC stdio server.
 - Packaging: `scripts/package.sh` builds the tarball, a `.deb` with desktop entry/icon/AppStream metadata, an AppImage when `APPIMAGETOOL` is available, and a CycloneDX SBOM. The tag workflow publishes all artifacts with `SHA256SUMS` (ADR 0008).
-- 105 tests; no network is required. Real audio tests are gated by `AUREA_AUDIO_TESTS=1`; network catalog tests by `AUREA_NETWORK_TESTS=1`; OCR tests by `AUREA_OCR_TESTS=1`.
+- 107 tests; no network is required. Real audio tests are gated by `AUREA_AUDIO_TESTS=1`; network catalog tests by `AUREA_NETWORK_TESTS=1`; OCR tests by `AUREA_OCR_TESTS=1`.
 
 ## Run it
 
@@ -47,6 +47,7 @@ The target is Linux with an egui/eframe desktop shell. The CLI, the UI and the M
     cargo run -q -p aurea-studio -- voices download es_ES-carlfm-x_low
     cargo run -q -p aurea-studio -- convert <book-id> --voice es_ES-carlfm-x_low
     cargo run -q -p aurea-studio -- batch --voice es_ES-carlfm-x_low --out /media/usb
+    cargo run -q -p aurea-studio -- waveform <book-id>
     cargo run -q -p aurea-studio -- update check
     cargo run -q -p aurea-studio -- export <book-id> --to /media/usb --zip
     cargo run -q -p aurea-studio -- export <book-id> --serve   # one-time LAN link + QR
@@ -78,14 +79,14 @@ The data root is `~/AureaStudio` (override with `--data-dir` or `AUREA_STUDIO_HO
 Download the artifacts from the [latest release](https://github.com/artur282/aurea-studio/releases):
 
     # Debian/Ubuntu
-    sudo apt install ./aurea-studio_1.1.0_amd64.deb
+    sudo apt install ./aurea-studio_1.2.0_amd64.deb
 
     # AppImage (no installation)
-    chmod +x aurea-studio-1.1.0-x86_64.AppImage
-    ./aurea-studio-1.1.0-x86_64.AppImage
+    chmod +x aurea-studio-1.2.0-x86_64.AppImage
+    ./aurea-studio-1.2.0-x86_64.AppImage
 
     # Portable tarball
-    tar -xzf aurea-studio-v1.1.0-x86_64-unknown-linux-gnu.tar.gz
+    tar -xzf aurea-studio-v1.2.0-x86_64-unknown-linux-gnu.tar.gz
 
 FFmpeg is a system dependency. Piper and the voices are downloaded from inside the app (Voices tab, or `piper install` / `voices download`). The release artifacts are built on Ubuntu 24.04. There is no auto-update in v1.
 
