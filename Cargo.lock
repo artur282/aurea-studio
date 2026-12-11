@@ -127,6 +127,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "aurea-mcp"
+version = "0.1.0"
+dependencies = [
+ "aurea-core",
+ "aurea-pipeline",
+ "aurea-store",
+ "aurea-tts",
+ "mcp-kit",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "aurea-pipeline"
+version = "0.1.0"
+dependencies = [
+ "aurea-core",
+ "aurea-store",
+ "aurea-tts",
+ "serde_json",
+]
+
+[[package]]
 name = "aurea-store"
 version = "0.1.0"
 dependencies = [
@@ -144,6 +167,8 @@ dependencies = [
  "ai-core",
  "aurea-core",
  "aurea-import",
+ "aurea-mcp",
+ "aurea-pipeline",
  "aurea-store",
  "aurea-tts",
  "clap",

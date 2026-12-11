@@ -11,6 +11,8 @@ description = "Aurea Studio desktop audiobook preparation tool"
 ai-core = { path = "../../crates/ai-core" }
 aurea-core = { path = "../../crates/aurea-core" }
 aurea-import = { path = "../../crates/aurea-import" }
+aurea-mcp = { path = "../../crates/aurea-mcp" }
+aurea-pipeline = { path = "../../crates/aurea-pipeline" }
 aurea-store = { path = "../../crates/aurea-store" }
 aurea-tts = { path = "../../crates/aurea-tts" }
 clap.workspace = true

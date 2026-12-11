@@ -1,0 +1,14 @@
+[package]
+name = "aurea-pipeline"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Book conversion pipeline shared by the CLI, the desktop UI and MCP"
+
+[dependencies]
+aurea-core = { path = "../aurea-core" }
+aurea-store = { path = "../aurea-store" }
+aurea-tts = { path = "../aurea-tts" }
+serde_json.workspace = true

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/ai-core", "crates/mcp-kit", "apps/aurea-studio", "crates/aurea-core", "crates/aurea-import", "crates/aurea-store", "crates/aurea-tts"]
+members = ["crates/ai-core", "crates/mcp-kit", "apps/aurea-studio", "crates/aurea-core", "crates/aurea-import", "crates/aurea-store", "crates/aurea-tts", "crates/aurea-pipeline", "crates/aurea-mcp"]
 
 [workspace.package]
 version = "0.1.0"
