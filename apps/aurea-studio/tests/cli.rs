@@ -1,0 +1,295 @@
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipWriter};
+
+struct Fixture;
+
+impl Fixture {
+    fn write(directory: &Path) -> PathBuf {
+        let path = directory.join("el-libro.epub");
+        let file = std::fs::File::create(&path).unwrap();
+        let mut writer = ZipWriter::new(file);
+        let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+        let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        writer.start_file("mimetype", stored).unwrap();
+        writer.write_all(b"application/epub+zip").unwrap();
+        writer
+            .start_file("META-INF/container.xml", deflated)
+            .unwrap();
+        writer
+            .write_all(
+                br#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#,
+            )
+            .unwrap();
+        writer.start_file("OEBPS/content.opf", deflated).unwrap();
+        writer
+            .write_all(
+                br#"<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
+<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+<dc:title>El libro</dc:title><dc:creator>Ana Perez</dc:creator><dc:language>es</dc:language>
+<meta name="cover" content="cover-img"/>
+</metadata>
+<manifest>
+<item id="c1" href="text/ch1.xhtml" media-type="application/xhtml+xml"/>
+<item id="c2" href="text/ch2.xhtml" media-type="application/xhtml+xml"/>
+<item id="cover-img" href="images/cover.jpg" media-type="image/jpeg"/>
+</manifest>
+<spine><itemref idref="c1"/><itemref idref="c2"/></spine>
+</package>"#,
+            )
+            .unwrap();
+        writer.start_file("OEBPS/text/ch1.xhtml", deflated).unwrap();
+        writer
+            .write_all(
+                br#"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Uno</title></head><body><h1>Uno</h1><p>Primera frase.</p><p>Segunda frase.</p></body></html>"#,
+            )
+            .unwrap();
+        writer.start_file("OEBPS/text/ch2.xhtml", deflated).unwrap();
+        writer
+            .write_all(
+                br#"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Dos</title></head><body><h1>Dos</h1><p>Tercera frase.</p></body></html>"#,
+            )
+            .unwrap();
+        writer
+            .start_file("OEBPS/images/cover.jpg", deflated)
+            .unwrap();
+        writer.write_all(b"\xFF\xD8\xFF\xE0cover").unwrap();
+        writer.finish().unwrap();
+        path
+    }
+}
+
+fn fake_tools(directory: &Path) -> PathBuf {
+    let bin = directory.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let piper = bin.join("piper");
+    std::fs::write(
+        &piper,
+        r#"#!/usr/bin/env bash
+if [ "$1" = "--version" ]; then echo "piper 1.2.3"; exit 0; fi
+out=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --output_file) out="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+printf 'RIFF\x98\x22\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x22\x56\x00\x00\x44\xac\x00\x00\x02\x00\x10\x00data\x74\x22\x00\x00' > "$out"
+head -c 8820 /dev/zero >> "$out"
+"#,
+    )
+    .unwrap();
+    let ffmpeg = bin.join("ffmpeg");
+    std::fs::write(
+        &ffmpeg,
+        r#"#!/usr/bin/env bash
+if [ "$1" = "--version" ]; then echo "ffmpeg version 7.0"; exit 0; fi
+out=""
+for arg in "$@"; do out="$arg"; done
+printf 'fake-opus' > "$out"
+"#,
+    )
+    .unwrap();
+    for tool in [&piper, &ffmpeg] {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    bin
+}
+
+fn make_voice(root: &Path) -> PathBuf {
+    let voice = root.join("voices-src/es_ES-sharvard-medium");
+    std::fs::create_dir_all(&voice).unwrap();
+    std::fs::write(voice.join("voice.onnx"), b"onnx").unwrap();
+    std::fs::write(
+        voice.join("voice.onnx.json"),
+        r#"{"audio":{"sample_rate":22050}}"#,
+    )
+    .unwrap();
+    voice
+}
+
+struct Run {
+    code: i32,
+    stdout: String,
+    stderr: String,
+}
+
+fn cli(data_dir: &Path, bin: &Path, args: &[&str]) -> Run {
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_aurea-studio"))
+        .arg("--data-dir")
+        .arg(data_dir)
+        .args(args)
+        .env("PATH", path)
+        .env_remove("AUREA_STUDIO_HOME")
+        .output()
+        .unwrap();
+    Run {
+        code: output.status.code().unwrap_or(-1),
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    }
+}
+
+fn json_of(text: &str) -> serde_json::Value {
+    serde_json::from_str(text.trim())
+        .unwrap_or_else(|error| panic!("invalid JSON: {error}: {text}"))
+}
+
+#[test]
+fn import_convert_resume_and_delete() {
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = directory.path().join("data");
+    let bin = fake_tools(directory.path());
+    let voice = make_voice(directory.path());
+    let epub = Fixture::write(directory.path());
+
+    // Without arguments the CLI explains that the UI is not ready.
+    let plain = cli(&data_dir, &bin, &[]);
+    assert_eq!(plain.code, 2);
+    assert!(plain.stderr.contains("M4"));
+
+    // Import.
+    let imported = cli(
+        &data_dir,
+        &bin,
+        &["import", epub.to_str().unwrap(), "--json"],
+    );
+    assert_eq!(imported.code, 0, "stderr: {}", imported.stderr);
+    let imported = json_of(&imported.stdout);
+    assert_eq!(imported["status"], "imported");
+    assert_eq!(imported["chapters"], 2);
+    assert_eq!(imported["sentences"], 5);
+    let book_id = imported["book_id"].as_str().unwrap().to_owned();
+
+    // Re-importing the same file is a no-op.
+    let duplicate = cli(
+        &data_dir,
+        &bin,
+        &["import", epub.to_str().unwrap(), "--json"],
+    );
+    assert_eq!(duplicate.code, 0);
+    assert_eq!(json_of(&duplicate.stdout)["status"], "duplicate");
+
+    let listed = cli(&data_dir, &bin, &["library", "list", "--json"]);
+    assert_eq!(listed.code, 0);
+    assert_eq!(json_of(&listed.stdout).as_array().unwrap().len(), 1);
+
+    // Converting without a voice fails with the dependency exit code.
+    let no_voice = cli(&data_dir, &bin, &["convert", &book_id, "--json"]);
+    assert_eq!(no_voice.code, 5, "stderr: {}", no_voice.stderr);
+
+    // Install the local voice.
+    let installed = cli(
+        &data_dir,
+        &bin,
+        &["voices", "install", voice.to_str().unwrap(), "--json"],
+    );
+    assert_eq!(installed.code, 0, "stderr: {}", installed.stderr);
+    assert_eq!(json_of(&installed.stdout)["id"], "es_ES-sharvard-medium");
+    let voices = cli(&data_dir, &bin, &["voices", "list", "--json"]);
+    assert_eq!(json_of(&voices.stdout).as_array().unwrap().len(), 1);
+
+    // Convert with --keep-temp so the chapter cache survives for the resume test.
+    let converted = cli(
+        &data_dir,
+        &bin,
+        &[
+            "convert",
+            &book_id,
+            "--voice",
+            "es_ES-sharvard-medium",
+            "--keep-temp",
+            "--json",
+        ],
+    );
+    assert_eq!(converted.code, 0, "stderr: {}", converted.stderr);
+    let summary = json_of(&converted.stdout);
+    assert_eq!(summary["status"], "completed");
+    assert_eq!(summary["chapters"], 2);
+    assert_eq!(summary["duration_ms"], 1000);
+    let output_dir = PathBuf::from(summary["output_dir"].as_str().unwrap());
+    assert!(output_dir.join("book.opus").is_file());
+    assert!(output_dir.join("book.marks.json").is_file());
+    assert!(output_dir.join("metadata.json").is_file());
+    assert!(output_dir.join("cover.jpg").is_file());
+    let marks = json_of(&std::fs::read_to_string(output_dir.join("book.marks.json")).unwrap());
+    assert_eq!(marks["version"], 1);
+    assert_eq!(marks["duration_ms"], 1000);
+    assert_eq!(marks["chapters"][1]["start_ms"], 600);
+    assert_eq!(marks["chapters"][0]["sentences"][0]["end_ms"], 200);
+    assert_eq!(marks["chapters"][0]["sentences"][0]["text"], "Uno");
+    let metadata = json_of(&std::fs::read_to_string(output_dir.join("metadata.json")).unwrap());
+    assert_eq!(metadata["voice"], "es_ES-sharvard-medium");
+    assert_eq!(metadata["chapters"], 2);
+
+    // A second conversion without --force refuses to overwrite.
+    let refused = cli(&data_dir, &bin, &["convert", &book_id, "--json"]);
+    assert_eq!(refused.code, 2, "stderr: {}", refused.stderr);
+    assert!(refused.stderr.contains("--force"));
+
+    // Simulate a crash: pause the job and forget the second chapter.
+    let job_id = summary["job_id"].as_str().unwrap().to_owned();
+    {
+        let connection = rusqlite::Connection::open(data_dir.join("library.db")).unwrap();
+        connection
+            .execute(
+                "DELETE FROM job_chapters WHERE job_id = ?1 AND chapter_id NOT IN \
+                 (SELECT id FROM chapters WHERE book_id = ?2 AND \"index\" = 0)",
+                rusqlite::params![job_id, book_id],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "UPDATE jobs SET status = 'paused' WHERE id = ?1",
+                rusqlite::params![job_id],
+            )
+            .unwrap();
+    }
+    let resumed = cli(
+        &data_dir,
+        &bin,
+        &[
+            "convert",
+            &book_id,
+            "--voice",
+            "es_ES-sharvard-medium",
+            "--keep-temp",
+        ],
+    );
+    assert_eq!(resumed.code, 0, "stderr: {}", resumed.stderr);
+    assert!(
+        resumed.stdout.contains("(reused)"),
+        "stdout: {}",
+        resumed.stdout
+    );
+    let marks = json_of(&std::fs::read_to_string(output_dir.join("book.marks.json")).unwrap());
+    assert_eq!(
+        marks["duration_ms"], 1000,
+        "resume must not duplicate audio"
+    );
+
+    let jobs = cli(&data_dir, &bin, &["jobs", "list", "--json"]);
+    assert_eq!(jobs.code, 0);
+    let jobs = json_of(&jobs.stdout);
+    assert_eq!(jobs.as_array().unwrap().len(), 1);
+    assert_eq!(jobs[0]["status"], "completed");
+
+    // Deletion requires --yes.
+    let refused = cli(&data_dir, &bin, &["library", "delete", &book_id]);
+    assert_eq!(refused.code, 2);
+    let deleted = cli(&data_dir, &bin, &["library", "delete", &book_id, "--yes"]);
+    assert_eq!(deleted.code, 0, "stderr: {}", deleted.stderr);
+    let listed = cli(&data_dir, &bin, &["library", "list", "--json"]);
+    assert!(json_of(&listed.stdout).as_array().unwrap().is_empty());
+    assert!(!data_dir.join("library").join(&book_id).exists());
+}

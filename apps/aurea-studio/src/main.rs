@@ -1,10 +1,16 @@
+mod commands;
+mod workspace;
+
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
 use ai_core::{AiError, AppConfig, ChainStore, EnvStore, Message, ProviderRegistry, SecretStore};
+use aurea_core::CoreError;
 use clap::{Parser, Subcommand};
 use serde_json::json;
+
+use crate::workspace::Workspace;
 
 #[derive(Parser)]
 #[command(
@@ -13,32 +19,75 @@ use serde_json::json;
     about = "Aurea Studio: prepare audiobooks locally, then send them to Aurea"
 )]
 struct Cli {
-    #[arg(
-        long,
-        global = true,
-        value_name = "PATH",
-        help = "JSON configuration file"
-    )]
+    /// Data directory (defaults to $AUREA_STUDIO_HOME or ~/AureaStudio).
+    #[arg(long, global = true, value_name = "PATH", env = "AUREA_STUDIO_HOME")]
+    data_dir: Option<PathBuf>,
+    /// JSON configuration file for AI providers.
+    #[arg(long, global = true, value_name = "PATH")]
     config: Option<PathBuf>,
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
 }
 
 #[derive(Subcommand)]
 enum Command {
-    /// Inspect the built-in and configured providers.
+    /// Open the desktop UI (arrives in M4).
+    Ui,
+    /// Import an EPUB into the library.
+    Import {
+        path: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Inspect or delete the library.
+    Library {
+        #[command(subcommand)]
+        command: LibraryCommand,
+    },
+    /// List or install Piper voices.
+    Voices {
+        #[command(subcommand)]
+        command: VoicesCommand,
+    },
+    /// Convert a book with a Piper voice.
+    Convert {
+        book_id: String,
+        #[arg(long)]
+        voice: Option<String>,
+        #[arg(long, default_value_t = 1.0)]
+        speed: f32,
+        #[arg(long)]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        bitrate: Option<String>,
+        #[arg(long)]
+        keep_temp: bool,
+        /// Overwrite an existing bundle.
+        #[arg(long)]
+        force: bool,
+        #[arg(long)]
+        json: bool,
+        #[arg(long)]
+        quiet: bool,
+    },
+    /// List conversion jobs or show one.
+    Jobs {
+        #[command(subcommand)]
+        command: JobsCommand,
+    },
+    /// Inspect the built-in and configured AI providers.
     Providers {
         #[command(subcommand)]
         command: ProvidersCommand,
     },
-    /// List known models without calling a provider.
+    /// List known AI models without calling a provider.
     Models {
         #[arg(long)]
         provider: Option<String>,
         #[arg(long)]
         json: bool,
     },
-    /// Send one message to a provider. The mock provider needs no key.
+    /// Send one message to an AI provider. The mock provider needs no key.
     Chat {
         prompt: String,
         #[arg(long)]
@@ -50,6 +99,58 @@ enum Command {
     },
     /// Print the binary version.
     Version {
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum LibraryCommand {
+    /// List every book.
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show one book with its chapters and jobs.
+    Show {
+        id: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Delete a book and its library folder.
+    Delete {
+        id: String,
+        /// Confirm the deletion; without it the command refuses.
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum VoicesCommand {
+    /// List installed Piper voices.
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Install a local voice folder (ONNX model plus JSON config).
+    Install {
+        path: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum JobsCommand {
+    /// List conversion jobs.
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show one conversion job and its chapters.
+    Status {
+        id: String,
         #[arg(long)]
         json: bool,
     },
@@ -70,6 +171,42 @@ enum ProvidersCommand {
     },
 }
 
+/// A CLI error that preserves the exit code of the layer that produced it.
+enum CliError {
+    Core(CoreError),
+    Ai(AiError),
+}
+
+impl CliError {
+    fn exit_code(&self) -> u8 {
+        match self {
+            Self::Core(error) => error.exit_code(),
+            Self::Ai(error) => error.exit_code(),
+        }
+    }
+}
+
+impl std::fmt::Display for CliError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Core(error) => error.fmt(formatter),
+            Self::Ai(error) => error.fmt(formatter),
+        }
+    }
+}
+
+impl From<CoreError> for CliError {
+    fn from(error: CoreError) -> Self {
+        Self::Core(error)
+    }
+}
+
+impl From<AiError> for CliError {
+    fn from(error: AiError) -> Self {
+        Self::Ai(error)
+    }
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
     let cli = Cli::parse();
@@ -82,19 +219,89 @@ async fn main() -> ExitCode {
     }
 }
 
-async fn run(cli: Cli) -> Result<(), AiError> {
+async fn run(cli: Cli) -> Result<(), CliError> {
     let Cli {
+        data_dir,
         config: config_path,
         command,
     } = cli;
-    let config = match config_path {
-        Some(path) => AppConfig::load(&path)?,
-        None => AppConfig::default(),
+    let Some(command) = command else {
+        return Err(CoreError::InvalidInput(
+            "the desktop UI arrives in M4; use import, library, voices or convert".to_owned(),
+        )
+        .into());
     };
-    let store: Arc<dyn SecretStore> = Arc::new(ChainStore::new(vec![Box::new(EnvStore::new())]));
-    let registry = ProviderRegistry::new(config, store);
-
+    let workspace = Workspace::new(data_dir)?;
     match command {
+        Command::Ui => Err(CoreError::InvalidInput(
+            "the desktop UI arrives in M4; use import, library, voices or convert".to_owned(),
+        )
+        .into()),
+        Command::Import { path, json } => {
+            commands::import::run(&workspace, &path, json)?;
+            Ok(())
+        }
+        Command::Library { command } => match command {
+            LibraryCommand::List { json } => {
+                commands::library::list(&workspace, json)?;
+                Ok(())
+            }
+            LibraryCommand::Show { id, json } => {
+                commands::library::show(&workspace, &id, json)?;
+                Ok(())
+            }
+            LibraryCommand::Delete { id, yes } => {
+                commands::library::delete(&workspace, &id, yes)?;
+                Ok(())
+            }
+        },
+        Command::Voices { command } => match command {
+            VoicesCommand::List { json } => {
+                commands::voices::list(&workspace, json)?;
+                Ok(())
+            }
+            VoicesCommand::Install { path, json } => {
+                commands::voices::install(&workspace, &path, json)?;
+                Ok(())
+            }
+        },
+        Command::Convert {
+            book_id,
+            voice,
+            speed,
+            out,
+            bitrate,
+            keep_temp,
+            force,
+            json,
+            quiet,
+        } => {
+            commands::convert::run(
+                &workspace,
+                &book_id,
+                commands::convert::ConvertSettings {
+                    voice,
+                    speed,
+                    out,
+                    bitrate,
+                    keep_temp,
+                    force,
+                    json,
+                    quiet,
+                },
+            )?;
+            Ok(())
+        }
+        Command::Jobs { command } => match command {
+            JobsCommand::List { json } => {
+                commands::jobs::list(&workspace, json)?;
+                Ok(())
+            }
+            JobsCommand::Status { id, json } => {
+                commands::jobs::status(&workspace, &id, json)?;
+                Ok(())
+            }
+        },
         Command::Version { json: as_json } => {
             if as_json {
                 println!(
@@ -104,63 +311,70 @@ async fn run(cli: Cli) -> Result<(), AiError> {
             } else {
                 println!("aurea-studio {}", env!("CARGO_PKG_VERSION"));
             }
+            Ok(())
         }
-        Command::Providers { command } => match command {
-            ProvidersCommand::List { json: as_json } => {
-                let entries: Vec<_> = registry
-                    .provider_ids()
-                    .into_iter()
-                    .filter_map(|id| registry.provider_config(&id).ok())
-                    .map(|provider| {
-                        json!({
-                            "id": provider.id,
-                            "type": provider.provider_type.as_str(),
-                            "base_url": provider.base_url,
-                            "models": provider.models,
-                            "api_key_env": provider.api_key_env,
+        Command::Providers { command } => {
+            let registry = registry(config_path)?;
+            match command {
+                ProvidersCommand::List { json: as_json } => {
+                    let entries: Vec<_> = registry
+                        .provider_ids()
+                        .into_iter()
+                        .filter_map(|id| registry.provider_config(&id).ok())
+                        .map(|provider| {
+                            json!({
+                                "id": provider.id,
+                                "type": provider.provider_type.as_str(),
+                                "base_url": provider.base_url,
+                                "models": provider.models,
+                                "api_key_env": provider.api_key_env,
+                            })
                         })
-                    })
-                    .collect();
-                if as_json {
-                    println!(
-                        "{}",
-                        serde_json::to_string_pretty(&entries).unwrap_or_default()
-                    );
-                } else {
-                    println!("{:<12} {:<20} BASE URL", "ID", "TYPE");
-                    for entry in entries {
+                        .collect();
+                    if as_json {
                         println!(
-                            "{:<12} {:<20} {}",
-                            entry["id"].as_str().unwrap_or("-"),
-                            entry["type"].as_str().unwrap_or("-"),
-                            entry["base_url"].as_str().unwrap_or("-"),
+                            "{}",
+                            serde_json::to_string_pretty(&entries).unwrap_or_default()
                         );
+                    } else {
+                        println!("{:<12} {:<20} BASE URL", "ID", "TYPE");
+                        for entry in entries {
+                            println!(
+                                "{:<12} {:<20} {}",
+                                entry["id"].as_str().unwrap_or("-"),
+                                entry["type"].as_str().unwrap_or("-"),
+                                entry["base_url"].as_str().unwrap_or("-"),
+                            );
+                        }
                     }
+                    Ok(())
+                }
+                ProvidersCommand::Test {
+                    provider,
+                    json: as_json,
+                } => {
+                    let result = registry.probe(&provider).await?;
+                    if as_json {
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&result).unwrap_or_default()
+                        );
+                    } else {
+                        let state = if result.ok { "ok" } else { "not ready" };
+                        println!("{}: {state} - {}", result.provider, result.message);
+                    }
+                    if !result.ok {
+                        return Err(AiError::Unavailable(result.message).into());
+                    }
+                    Ok(())
                 }
             }
-            ProvidersCommand::Test {
-                provider,
-                json: as_json,
-            } => {
-                let result = registry.probe(&provider).await?;
-                if as_json {
-                    println!(
-                        "{}",
-                        serde_json::to_string_pretty(&result).unwrap_or_default()
-                    );
-                } else {
-                    let state = if result.ok { "ok" } else { "not ready" };
-                    println!("{}: {state} - {}", result.provider, result.message);
-                }
-                if !result.ok {
-                    return Err(AiError::Unavailable(result.message));
-                }
-            }
-        },
+        }
         Command::Models {
             provider,
             json: as_json,
         } => {
+            let registry = registry(config_path)?;
             let models = registry.models(provider.as_deref()).await?;
             if as_json {
                 println!(
@@ -173,6 +387,7 @@ async fn run(cli: Cli) -> Result<(), AiError> {
                     println!("{:<12} {}", model.provider, model.id);
                 }
             }
+            Ok(())
         }
         Command::Chat {
             prompt,
@@ -180,6 +395,7 @@ async fn run(cli: Cli) -> Result<(), AiError> {
             model,
             json: as_json,
         } => {
+            let registry = registry(config_path)?;
             let messages = vec![Message::user(prompt)];
             let response = registry
                 .chat(messages, provider.as_deref(), model.as_deref(), None, None)
@@ -192,7 +408,16 @@ async fn run(cli: Cli) -> Result<(), AiError> {
             } else {
                 println!("{}", response.text);
             }
+            Ok(())
         }
     }
-    Ok(())
+}
+
+fn registry(config_path: Option<PathBuf>) -> Result<ProviderRegistry, AiError> {
+    let config = match config_path {
+        Some(path) => AppConfig::load(&path)?,
+        None => AppConfig::default(),
+    };
+    let store: Arc<dyn SecretStore> = Arc::new(ChainStore::new(vec![Box::new(EnvStore::new())]));
+    Ok(ProviderRegistry::new(config, store))
 }

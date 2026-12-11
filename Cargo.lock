@@ -142,9 +142,16 @@ name = "aurea-studio"
 version = "0.1.0"
 dependencies = [
  "ai-core",
+ "aurea-core",
+ "aurea-import",
+ "aurea-store",
+ "aurea-tts",
  "clap",
+ "rusqlite",
  "serde_json",
+ "tempfile",
  "tokio",
+ "zip",
 ]
 
 [[package]]

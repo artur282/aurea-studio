@@ -1,0 +1,63 @@
+use std::path::PathBuf;
+
+use aurea_core::CoreError;
+use aurea_store::Store;
+
+/// The on-disk Aurea Studio layout: books, voices, output and temp files under
+/// one configurable root (default `~/AureaStudio`).
+#[derive(Debug, Clone)]
+pub struct Workspace {
+    root: PathBuf,
+}
+
+impl Workspace {
+    /// Resolves the data root from `--data-dir`, `AUREA_STUDIO_HOME` or `$HOME`.
+    pub fn new(root: Option<PathBuf>) -> Result<Self, CoreError> {
+        let root = match root {
+            Some(root) => root,
+            None => {
+                let home = std::env::var_os("HOME").ok_or_else(|| {
+                    CoreError::InvalidInput(
+                        "cannot determine the home directory; pass --data-dir".to_owned(),
+                    )
+                })?;
+                PathBuf::from(home).join("AureaStudio")
+            }
+        };
+        Ok(Self { root })
+    }
+
+    pub fn library_dir(&self) -> PathBuf {
+        self.root.join("library")
+    }
+
+    pub fn voices_dir(&self) -> PathBuf {
+        self.root.join("voices")
+    }
+
+    pub fn output_dir(&self) -> PathBuf {
+        self.root.join("output")
+    }
+
+    pub fn temp_dir(&self) -> PathBuf {
+        self.root.join("temp")
+    }
+
+    pub fn db_path(&self) -> PathBuf {
+        self.root.join("library.db")
+    }
+
+    /// Opens the library database and recovers jobs interrupted by a crash
+    /// (running jobs become paused so they can be resumed).
+    pub fn open_store(&self) -> Result<Store, CoreError> {
+        std::fs::create_dir_all(&self.root)?;
+        let mut store = Store::open(&self.db_path())?;
+        store.recover_interrupted_jobs()?;
+        Ok(store)
+    }
+
+    pub fn ensure_library(&self) -> Result<(), CoreError> {
+        std::fs::create_dir_all(self.library_dir())?;
+        Ok(())
+    }
+}
