@@ -209,6 +209,65 @@ pub fn registry(config: &ServerConfig) -> Result<ToolRegistry, CoreError> {
             },
         )
         .map_err(register_error)?;
+    let export_store = Arc::clone(&store);
+    let export_output = config.output_dir.clone();
+    registry
+        .register(
+            ToolSpec::new(
+                "export_to_device",
+                "Copy a converted bundle to a folder and optionally a zip for USB transfer. Requires --allow-write.",
+                json!({
+                    "type": "object",
+                    "properties": {
+                        "book_id": {"type": "string"},
+                        "destination": {"type": "string", "description": "Folder that receives <book-slug>/ and <book-slug>.zip"},
+                        "zip": {"type": "boolean", "description": "Also write <book-slug>.zip"},
+                        "force": {"type": "boolean", "description": "Overwrite an existing export"}
+                    },
+                    "required": ["book_id", "destination"],
+                }),
+            )
+            .map_err(register_error)?
+            .write(),
+            move |arguments| {
+                let book_id = arguments
+                    .get("book_id")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| "book_id is required".to_owned())?;
+                let destination = arguments
+                    .get("destination")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| "destination is required".to_owned())?;
+                let zip = arguments
+                    .get("zip")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                let force = arguments
+                    .get("force")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let guard = export_store
+                    .lock()
+                    .map_err(|_| "library lock is poisoned".to_owned())?;
+                let summary = aurea_pipeline::export::export_to_folder(
+                    &guard,
+                    &export_output,
+                    &Id::from(book_id),
+                    std::path::Path::new(destination),
+                    zip,
+                    force,
+                )
+                .map_err(|error| error.to_string())?;
+                Ok(json!({
+                    "book_id": book_id,
+                    "folder": summary.folder,
+                    "zip": summary.zip,
+                    "files": summary.files,
+                    "bytes": summary.bytes,
+                }))
+            },
+        )
+        .map_err(register_error)?;
     Ok(registry)
 }
 

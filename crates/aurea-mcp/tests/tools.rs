@@ -97,7 +97,13 @@ fn initializes_and_lists_tools() {
         .collect();
     assert_eq!(
         names,
-        vec!["convert_book", "job_status", "list_books", "list_voices"]
+        vec![
+            "convert_book",
+            "export_to_device",
+            "job_status",
+            "list_books",
+            "list_voices"
+        ]
     );
 }
 
