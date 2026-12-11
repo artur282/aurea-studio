@@ -12,3 +12,7 @@
 .idea/
 .vscode/
 .DS_Store
+
+# Local workflow artifacts
+.atl/
+odd/
