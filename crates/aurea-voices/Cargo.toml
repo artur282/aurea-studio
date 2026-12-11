@@ -7,8 +7,8 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
-aurea-core = { version = "1.1.0", path = "../aurea-core" }
-aurea-tts = { version = "1.1.0", path = "../aurea-tts" }
+aurea-core = { version = "1.2.0", path = "../aurea-core" }
+aurea-tts = { version = "1.2.0", path = "../aurea-tts" }
 flate2 = "1.1.11"
 md-5 = "0.11.0"
 serde = { workspace = true, features = ["derive"] }
