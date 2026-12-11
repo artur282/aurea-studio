@@ -286,6 +286,27 @@ fn import_convert_resume_and_delete() {
     assert_eq!(jobs[0]["status"], "completed");
 
     // Deletion requires --yes.
+    let export_dir = data_dir.join("usb-export");
+    let exported = cli(
+        &data_dir,
+        &bin,
+        &[
+            "export",
+            &book_id,
+            "--to",
+            export_dir.to_str().unwrap(),
+            "--zip",
+            "--json",
+        ],
+    );
+    assert_eq!(exported.code, 0, "stderr: {}", exported.stderr);
+    let summary = json_of(&exported.stdout);
+    let folder = summary["folder"].as_str().unwrap();
+    assert!(Path::new(folder).join("book.opus").is_file());
+    assert!(Path::new(folder).join("book.marks.json").is_file());
+    let zip = summary["zip"].as_str().unwrap();
+    assert!(Path::new(zip).is_file());
+
     let refused = cli(&data_dir, &bin, &["library", "delete", &book_id]);
     assert_eq!(refused.code, 2);
     let deleted = cli(&data_dir, &bin, &["library", "delete", &book_id, "--yes"]);

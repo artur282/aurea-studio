@@ -5,6 +5,7 @@
 //! and job state transitions. Callers only provide paths and a progress
 //! callback; they never touch the chapter cache.
 
+pub mod export;
 pub mod services;
 pub mod workspace;
 

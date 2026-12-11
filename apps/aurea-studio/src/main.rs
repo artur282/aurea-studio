@@ -48,6 +48,27 @@ enum Command {
         #[command(subcommand)]
         command: VoicesCommand,
     },
+    /// Export a converted bundle to a folder, a zip or a one-time LAN link.
+    Export {
+        book_id: String,
+        /// Destination folder for the bundle and its zip.
+        #[arg(long)]
+        to: Option<PathBuf>,
+        /// Also write <book>.zip next to the bundle folder.
+        #[arg(long)]
+        zip: bool,
+        /// Replace an existing export.
+        #[arg(long)]
+        force: bool,
+        /// Serve the bundle once over the LAN instead of writing to disk.
+        #[arg(long)]
+        serve: bool,
+        /// Seconds before the LAN link expires.
+        #[arg(long, default_value_t = 600)]
+        timeout: u64,
+        #[arg(long)]
+        json: bool,
+    },
     /// Manage the app-managed Piper runtime.
     Piper {
         #[command(subcommand)]
@@ -331,6 +352,29 @@ async fn run(cli: Cli) -> Result<(), CliError> {
                 Ok(())
             }
         },
+        Command::Export {
+            book_id,
+            to,
+            zip,
+            force,
+            serve,
+            timeout,
+            json,
+        } => {
+            commands::export::run(
+                &workspace,
+                commands::export::ExportOptions {
+                    book_id,
+                    to,
+                    zip,
+                    force,
+                    serve,
+                    timeout,
+                    json,
+                },
+            )?;
+            Ok(())
+        }
         Command::Piper { command } => match command {
             PiperCommand::Install { force, json } => {
                 commands::voices::piper_install(&workspace, force, json)?;
