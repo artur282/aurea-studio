@@ -1,7 +1,7 @@
 use aurea_core::{CoreError, Id};
 use serde_json::json;
 
-use crate::workspace::Workspace;
+use aurea_pipeline::Workspace;
 
 /// Lists every conversion job.
 pub fn list(workspace: &Workspace, as_json: bool) -> Result<(), CoreError> {

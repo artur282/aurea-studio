@@ -1,7 +1,7 @@
 use aurea_core::CoreError;
 use serde_json::json;
 
-use crate::workspace::Workspace;
+use aurea_pipeline::Workspace;
 
 /// Lists every book in the library.
 pub fn list(workspace: &Workspace, as_json: bool) -> Result<(), CoreError> {

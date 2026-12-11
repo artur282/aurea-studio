@@ -4,7 +4,7 @@ use aurea_core::{CoreError, Id};
 use aurea_pipeline::{convert, ConvertRequest, PipelinePaths, Progress};
 use serde_json::json;
 
-use crate::workspace::Workspace;
+use aurea_pipeline::Workspace;
 
 /// Options for `aurea-studio convert`.
 pub struct ConvertSettings {
