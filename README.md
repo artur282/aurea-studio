@@ -6,7 +6,7 @@ Prepara tus audiolibros en el escritorio, con voces locales y sin nube, y pásal
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Status: M1–M3](https://img.shields.io/badge/status-M1%E2%80%93M3%20%C2%B7%20CLI-yellow)](ROADMAP.md)
 
-> **Status: M1–M4 implemented with real Piper, plus the M7 MCP tool set.** EPUB import, the SQLite library, app-managed Piper and voice downloads, the Piper/FFmpeg pipeline, sentence marks, resumable conversion, a desktop workshop (egui/eframe) and an MCP stdio server work and are covered by tests. Real end-to-end: the app downloaded Piper 1.2.0 and a Spanish voice, converted a book and produced a valid Ogg/Opus plus marks. The GPUI shell was rejected after the G4 probe (ADR 0004). LAN export (M5), PDF import (M6), MCP AI helpers and packaging (M8) are **not implemented yet**. There is no release, demo video or published metric.
+> **Status: M1–M5 core implemented with real Piper (voices, downloads, USB/LAN export), plus the M7 MCP tool set.** EPUB import, the SQLite library, app-managed Piper and voice downloads, the Piper/FFmpeg pipeline, sentence marks, resumable conversion, a desktop workshop (egui/eframe) and an MCP stdio server work and are covered by tests. Real end-to-end: the app downloaded Piper 1.2.0 and a Spanish voice, converted a book and produced a valid Ogg/Opus plus marks. The GPUI shell was rejected after the G4 probe (ADR 0004). The full settings screen (M5), PDF import (M6), MCP AI helpers and packaging (M8) are **not implemented yet**. There is no release, demo video or published metric.
 
 ## Why Aurea Studio
 
@@ -42,6 +42,8 @@ The first target is Linux with a pure-Rust GPUI interface. The core is built so 
     cargo run -q -p aurea-studio -- voices catalog --language es
     cargo run -q -p aurea-studio -- voices download es_ES-carlfm-x_low
     cargo run -q -p aurea-studio -- convert <book-id> --voice es_ES-carlfm-x_low
+    cargo run -q -p aurea-studio -- export <book-id> --to /media/usb --zip
+    cargo run -q -p aurea-studio -- export <book-id> --serve   # one-time LAN link + QR
     cargo run -q -p aurea-studio -- jobs status <job-id>
     cargo run -q -p aurea-studio -- mcp --allow-write   # MCP over stdio
     cargo run -q -p aurea-studio -- ui                  # desktop shell (or no subcommand)

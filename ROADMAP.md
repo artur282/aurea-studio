@@ -19,7 +19,8 @@
 ## Next
 
 - [ ] M5: voices and settings refinements plus LAN/USB export.
-- [ ] M5: LAN/USB export and direct Áurea sidecar interop.
+- [x] M5 (export): folder/zip bundle for USB and a one-time LAN download with token, expiry, QR and no traversal (ADR 0006).
+- [ ] M5: full settings screen (folders, defaults, theme).
 - [ ] M5: macOS/Windows Piper assets and voice download mapping.
 - [ ] M6: PDF import and sentence marks.
 - [ ] M7: optional AI helpers (MCP tools already ship).
@@ -29,6 +30,7 @@
 
 - Real Piper is verified through the app-managed runtime and catalog downloads. FFmpeg remains a system dependency (not downloaded).
 - The desktop shell's full click-through is still manual; the model and services are covered by tests.
+- The exported bundle is the desktop contract from the plan; the Android app does not import it yet.
 - `convert` cancel is “stop the process”; the next run recovers the job as paused and resumes. A UI cancel button arrives with M4.
 - MCP `convert_book` blocks the stdio server while it runs; this is acceptable for a local single-user server in v1.
 - G4: GPUI failed on stable (0.3.0 needs nightly; 0.2.2 breaks on `xattr`/libc). The shell uses egui/eframe on stable (ADR 0004); GPUI remains a future option that would touch only `aurea-ui`.
