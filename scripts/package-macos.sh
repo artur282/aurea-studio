@@ -58,7 +58,17 @@ mkdir -p "$DMG_STAGE"
 cp -R "$APP" "$DMG_STAGE/"
 ln -s /Applications "$DMG_STAGE/Applications"
 DMG="$DIST/aurea-studio-v${VERSION}-${TARGET}.dmg"
-hdiutil create -volname "Aurea Studio" -srcfolder "$DMG_STAGE" -ov -format UDZO "$DMG" >/dev/null
+DMG_VOLUME="Aurea Studio $VERSION $TARGET"
+for attempt in 1 2 3; do
+  if hdiutil create -volname "$DMG_VOLUME" -srcfolder "$DMG_STAGE" -fs HFS+ -ov -format UDZO "$DMG" >/dev/null; then
+    break
+  fi
+  hdiutil detach "/Volumes/$DMG_VOLUME" 2>/dev/null || true
+  rm -f "$DMG"
+  echo "hdiutil busy; retrying ($attempt/3)" >&2
+  sleep 5
+done
+[[ -f "$DMG" ]] || { echo "hdiutil could not create $DMG" >&2; exit 2; }
 
 if [[ -n "${APPLE_SIGNING_IDENTITY:-}" && -n "${APPLE_ID:-}" && -n "${APPLE_TEAM_ID:-}" && -n "${APPLE_APP_PASSWORD:-}" ]]; then
   echo "==> notarizing"
