@@ -30,7 +30,7 @@ impl UiModel {
 
     /// Reloads books, voices and jobs from disk.
     pub fn refresh(&mut self) -> Result<(), CoreError> {
-        let store = self.workspace.open_store()?;
+        let store = self.workspace.open_store_read_only()?;
         self.books = store.list_books()?;
         self.jobs = store.list_jobs()?;
         self.voices = list_voices(&self.workspace)?;
@@ -69,7 +69,7 @@ impl UiModel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aurea_core::{Book, ImportedChapter};
+    use aurea_core::{Book, ImportedChapter, JobStatus};
     use aurea_store::Store;
 
     fn workspace() -> (tempfile::TempDir, Workspace) {
@@ -111,8 +111,24 @@ mod tests {
                 "es",
             )
             .unwrap();
+        let job = Job {
+            id: Id::from("job-1"),
+            book_id: Id::from("book-1"),
+            voice_id: "es_ES-sharvard-medium".to_owned(),
+            speed: 1.0,
+            status: JobStatus::Running,
+            progress: 0.25,
+            output_dir: workspace.output_dir(),
+            error: None,
+            created_at: "2026-12-11T10:00:00.000Z".to_owned(),
+            updated_at: "2026-12-11T10:00:00.000Z".to_owned(),
+        };
+        store.insert_job(&job).unwrap();
+
         let mut model = UiModel::new(workspace);
         model.refresh().unwrap();
+        assert_eq!(model.find_job(&job.id), Some(&job));
+        assert_eq!(store.get_job(&job.id).unwrap(), Some(job));
         assert_eq!(model.books.len(), 1);
         assert_eq!(model.book(0).unwrap().title, "El libro");
         assert_eq!(model.book(1), None);

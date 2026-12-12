@@ -329,6 +329,75 @@ fn import_convert_resume_and_delete() {
     assert_eq!(metadata["voice"], "es_ES-sharvard-medium");
     assert_eq!(metadata["chapters"], 2);
 
+    // Another process can have a live conversion while these commands inspect a bundle.
+    let job_id = summary["job_id"].as_str().unwrap().to_owned();
+    let inspection_export = data_dir.join("inspection-export");
+    let commands = [
+        vec!["jobs", "list", "--json"],
+        vec!["jobs", "status", &job_id, "--json"],
+        vec!["library", "list", "--json"],
+        vec!["library", "show", &book_id, "--json"],
+        vec!["waveform", &book_id, "--json"],
+        vec![
+            "export",
+            &book_id,
+            "--to",
+            inspection_export.to_str().unwrap(),
+            "--json",
+        ],
+    ];
+    let connection = rusqlite::Connection::open(data_dir.join("library.db")).unwrap();
+    let mut changed = Vec::new();
+    for args in commands {
+        connection
+            .execute(
+                "UPDATE jobs SET status = 'running' WHERE id = ?1",
+                [&job_id],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "UPDATE job_chapters SET status = 'running' WHERE job_id = ?1",
+                [&job_id],
+            )
+            .unwrap();
+        let result = cli(&data_dir, &bin, &args);
+        assert_eq!(result.code, 0, "command {args:?}: {}", result.stderr);
+        let job: String = connection
+            .query_row("SELECT status FROM jobs WHERE id = ?1", [&job_id], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        let running_chapters: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM job_chapters WHERE job_id = ?1 AND status = 'running'",
+                [&job_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        if job != "running" || running_chapters != 2 {
+            changed.push((args, job, running_chapters));
+        }
+    }
+    assert!(
+        changed.is_empty(),
+        "inspection changed running work: {changed:?}"
+    );
+    connection
+        .execute(
+            "UPDATE jobs SET status = 'completed' WHERE id = ?1",
+            [&job_id],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "UPDATE job_chapters SET status = 'completed' WHERE job_id = ?1",
+            [&job_id],
+        )
+        .unwrap();
+    drop(connection);
+    std::fs::remove_file(output_dir.join("book.waveform.json")).unwrap();
+
     // The waveform is generated from the final Opus and cached beside it.
     let waveform = cli(&data_dir, &bin, &["waveform", &book_id, "--json"]);
     assert_eq!(waveform.code, 0, "stderr: {}", waveform.stderr);
@@ -347,8 +416,7 @@ fn import_convert_resume_and_delete() {
     assert_eq!(refused.code, 2, "stderr: {}", refused.stderr);
     assert!(refused.stderr.contains("--force"));
 
-    // Simulate a crash: pause the job and forget the second chapter.
-    let job_id = summary["job_id"].as_str().unwrap().to_owned();
+    // Simulate a crash: leave the job running and forget the second chapter.
     {
         let connection = rusqlite::Connection::open(data_dir.join("library.db")).unwrap();
         connection
@@ -360,7 +428,7 @@ fn import_convert_resume_and_delete() {
             .unwrap();
         connection
             .execute(
-                "UPDATE jobs SET status = 'paused' WHERE id = ?1",
+                "UPDATE jobs SET status = 'running' WHERE id = ?1",
                 rusqlite::params![job_id],
             )
             .unwrap();

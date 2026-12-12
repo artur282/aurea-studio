@@ -5,7 +5,7 @@ use aurea_pipeline::Workspace;
 
 /// Lists every conversion job.
 pub fn list(workspace: &Workspace, as_json: bool) -> Result<(), CoreError> {
-    let store = workspace.open_store()?;
+    let store = workspace.open_store_read_only()?;
     let jobs = store.list_jobs()?;
     if as_json {
         println!(
@@ -33,7 +33,7 @@ pub fn list(workspace: &Workspace, as_json: bool) -> Result<(), CoreError> {
 
 /// Shows one job with its per-chapter state.
 pub fn status(workspace: &Workspace, id: &str, as_json: bool) -> Result<(), CoreError> {
-    let store = workspace.open_store()?;
+    let store = workspace.open_store_read_only()?;
     let job_id = Id::from(id);
     let job = store
         .get_job(&job_id)?
