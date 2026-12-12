@@ -12,7 +12,7 @@ This directory contains the complete plan for this product and the shared platfo
 
 ## Status
 
-Phase 0 (shared platform core) and milestones M1–M8 are implemented for Linux. EPUB and text-PDF import, SQLite, Piper/FFmpeg conversion with marks and resume, the egui/eframe desktop workshop (M4–M5, ADR 0004–0006), the MCP tools including `export_to_device` and OS-keyring AI configuration (M7), and the Debian/AppImage/tarball release packaging with SBOM (M8, ADR 0008) are covered by tests. Post-v1 adds an OCR fallback for scanned PDFs through Poppler + Tesseract (ADR 0009), batch conversion, an explicit update check, cached peak waveform previews, unsigned macOS/Windows binaries (ADR 0011) and native DMG/Inno Setup installers with optional signing (ADR 0014). See the root `README.md`, `ROADMAP.md` and `docs/decisions/` for the current state and the decisions behind it.
+Phase 0 (shared platform core) and milestones M1–M8 are implemented for Linux. EPUB and text-PDF import, SQLite, Piper/FFmpeg conversion with marks and resume, the egui/eframe desktop workshop (M4–M5, ADR 0004–0006), the MCP tools including `export_to_device` and OS-keyring AI configuration (M7), and the Debian/AppImage/tarball release packaging with SBOM (M8, ADR 0008) are covered by tests. Post-v1 adds an OCR fallback for scanned PDFs through Poppler + Tesseract (ADR 0009), batch conversion, an explicit update check, cached peak waveform previews, unsigned macOS/Windows binaries (ADR 0011) and native DMG/Inno Setup installers with optional signing (ADR 0014) and a bundled default Spanish voice (ADR 0015). See the root `README.md`, `ROADMAP.md` and `docs/decisions/` for the current state and the decisions behind it.
 
 ## How to use it
 

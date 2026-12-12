@@ -13,6 +13,9 @@
 #ifndef MyIcon
   #define MyIcon "packaging\aurea-studio.ico"
 #endif
+#ifndef MyVoicesDir
+  #define MyVoicesDir "target\bundled-voices"
+#endif
 
 [Setup]
 AppId={{7E5B6E1E-6D94-4A4A-9F04-3B5F4B2A9C11}
@@ -45,6 +48,7 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 
 [Files]
 Source: "{#MySourceExe}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#MyVoicesDir}\*"; DestDir: "{app}\voices"; Flags: recursesubdirs createallsubdirs ignoreversion
 
 [Icons]
 Name: "{group}\Aurea Studio"; Filename: "{app}\aurea-studio.exe"

@@ -1,6 +1,6 @@
 # Aurea Studio roadmap
 
-**Status: M1–M8 complete on Linux, macOS and Windows (v1.5.0).** EPUB and text-PDF import, the SQLite library, app-managed Piper and voice downloads, the Piper/FFmpeg pipeline, sentence marks, resumable conversion, an egui/eframe desktop workshop with settings and export, an MCP stdio server, OS-keyring provider keys and Debian/AppImage/tarball packaging are implemented and covered by tests.
+**Status: M1–M8 complete on Linux, macOS and Windows (v1.6.0).** EPUB and text-PDF import, the SQLite library, app-managed Piper and voice downloads, the Piper/FFmpeg pipeline, sentence marks, resumable conversion, an egui/eframe desktop workshop with settings and export, an MCP stdio server, OS-keyring provider keys and Debian/AppImage/tarball packaging are implemented and covered by tests.
 
 ## Now
 
@@ -25,6 +25,7 @@
 - [x] Post-v1: FFmpeg packaging decision: keep it external and allow `AUREA_FFMPEG` overrides instead of bundling GPL builds (ADR 0012).
 - [x] Post-v1: desktop export of Áurea camelCase sidecars with chapter-relative times and UTF-16 offsets (ADR 0013).
 - [x] Post-v1: native macOS `.app`/`.dmg` and Windows Inno Setup installer, unsigned by default with optional Developer ID/notarization and Authenticode (issue #21; ADR 0014).
+- [x] Post-v1: bundled public-domain `es_ES-carlfm-x_low` voice, verified at packaging time and installed on first start (issue #22; ADR 0015).
 
 ## Next
 
@@ -43,7 +44,7 @@
 
 ## Later
 
-- [ ] Configure Developer ID/notarization and Authenticode certificates; bundle Piper voices.
+- [ ] Configure Developer ID/notarization and Authenticode certificates.
 
 ## Out of scope for v1
 

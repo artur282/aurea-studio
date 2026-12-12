@@ -25,7 +25,9 @@ if (-not $iscc) { throw "Inno Setup 6 (ISCC.exe) is not installed" }
 $dist = Join-Path $root "dist"
 New-Item -ItemType Directory -Force $dist | Out-Null
 $icon = Join-Path $root "packaging\aurea-studio.ico"
-& $iscc "/DMyAppVersion=$Version" "/DMyOutputDir=$dist" "/DMySourceExe=$exe" "/DMyIcon=$icon" "packaging\windows\aurea-studio.iss"
+$voices = Join-Path $root "target\bundled-voices"
+& (Join-Path $root "scripts\fetch-voice.ps1") -Destination $voices
+& $iscc "/DMyAppVersion=$Version" "/DMyOutputDir=$dist" "/DMySourceExe=$exe" "/DMyIcon=$icon" "/DMyVoicesDir=$voices" "packaging\windows\aurea-studio.iss"
 if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
 
 $setup = Join-Path $dist "aurea-studio-$Version-$Target-setup.exe"

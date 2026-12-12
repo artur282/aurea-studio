@@ -40,6 +40,11 @@ iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AureaStudio.icns"
 
 sed "s/__VERSION__/$VERSION/g" packaging/macos/Info.plist > "$APP/Contents/Info.plist"
 
+echo "==> bundled voice"
+VOICES="$WORK/bundled-voices"
+"$ROOT/scripts/fetch-voice.sh" "$VOICES"
+cp -R "$VOICES" "$APP/Contents/Resources/voices"
+
 if [[ -n "${APPLE_SIGNING_IDENTITY:-}" ]]; then
   echo "==> signing with Developer ID"
   codesign --force --deep --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$APP"

@@ -132,3 +132,72 @@ pub fn record_voice(workspace: &Workspace, info: &VoiceInfo) -> Result<(), CoreE
 pub fn list_voices(workspace: &Workspace) -> Result<Vec<VoiceInfo>, CoreError> {
     aurea_tts::list_voices(&workspace.voices_dir())
 }
+
+/// Installs voices shipped inside the current package, if any.
+pub fn install_bundled_voices(workspace: &Workspace) -> Result<usize, CoreError> {
+    match aurea_tts::bundled_voices_dir() {
+        Some(directory) => install_bundled_voices_from(workspace, &directory),
+        None => Ok(0),
+    }
+}
+
+/// Copies and registers each missing voice from a bundled directory. Existing
+/// voices are never overwritten, so repeated starts are cheap and idempotent.
+pub fn install_bundled_voices_from(
+    workspace: &Workspace,
+    bundled_dir: &Path,
+) -> Result<usize, CoreError> {
+    let voices = aurea_tts::list_voices(bundled_dir)?;
+    if voices.is_empty() {
+        return Ok(0);
+    }
+    std::fs::create_dir_all(workspace.voices_dir())?;
+    let mut installed = 0;
+    for voice in voices {
+        if workspace.voices_dir().join(&voice.id).exists() {
+            continue;
+        }
+        let source = bundled_dir.join(&voice.id);
+        let info = aurea_tts::install_voice(&source, &workspace.voices_dir())?;
+        record_voice(workspace, &info)?;
+        installed += 1;
+    }
+    Ok(installed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fake_voice(directory: &Path, id: &str) {
+        let voice = directory.join(id);
+        std::fs::create_dir_all(&voice).unwrap();
+        std::fs::write(voice.join("voice.onnx"), b"onnx").unwrap();
+        std::fs::write(
+            voice.join("voice.onnx.json"),
+            br#"{"audio":{"sample_rate":16000}}"#,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn installs_bundled_voices_once_and_registers_them() {
+        let directory = tempfile::tempdir().unwrap();
+        let workspace = Workspace::from_root(directory.path().join("data"));
+        let bundled = directory.path().join("bundled");
+        fake_voice(&bundled, "es_ES-test-low");
+
+        assert_eq!(
+            install_bundled_voices_from(&workspace, &bundled).unwrap(),
+            1
+        );
+        let store = workspace.open_store().unwrap();
+        assert_eq!(store.list_voices().unwrap().len(), 1);
+        drop(store);
+
+        assert_eq!(
+            install_bundled_voices_from(&workspace, &bundled).unwrap(),
+            0
+        );
+    }
+}

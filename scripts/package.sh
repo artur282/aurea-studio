@@ -32,8 +32,12 @@ STRIPPED="$WORK/aurea-studio"
 install -m755 "$BIN" "$STRIPPED"
 strip --strip-all "$STRIPPED" 2>/dev/null || true
 
+echo "==> bundled voice"
+VOICES="$WORK/voices"
+"$ROOT/scripts/fetch-voice.sh" "$VOICES"
+
 echo "==> tarball"
-tar -C "$WORK" -czf "$DIST/aurea-studio-v$VERSION-$APPIMAGE_ARCH-unknown-linux-gnu.tar.gz" aurea-studio
+tar -C "$WORK" -czf "$DIST/aurea-studio-v$VERSION-$APPIMAGE_ARCH-unknown-linux-gnu.tar.gz" aurea-studio voices
 
 echo "==> deb"
 DEB="$WORK/deb"
@@ -44,6 +48,8 @@ install -Dm644 "$ROOT/packaging/aurea-studio.png" "$DEB/usr/share/icons/hicolor/
 install -Dm644 "$ROOT/packaging/io.github.artur282.aureastudio.appdata.xml" "$DEB/usr/share/metainfo/io.github.artur282.aureastudio.appdata.xml"
 install -Dm644 "$ROOT/README.md" "$DEB/usr/share/doc/aurea-studio/README.md"
 install -Dm644 "$ROOT/LICENSE" "$DEB/usr/share/doc/aurea-studio/copyright"
+install -d "$DEB/usr/share/aurea-studio"
+cp -R "$VOICES" "$DEB/usr/share/aurea-studio/voices"
 mkdir -p "$DEB/DEBIAN"
 cat > "$DEB/DEBIAN/control" <<CONTROL
 Package: aurea-studio
@@ -70,6 +76,8 @@ install -Dm644 "$ROOT/packaging/aurea-studio.png" "$APPDIR/aurea-studio.png"
 install -Dm644 "$ROOT/packaging/aurea-studio.png" "$APPDIR/.DirIcon"
 mkdir -p "$APPDIR/usr/share/metainfo"
 install -Dm644 "$ROOT/packaging/io.github.artur282.aureastudio.appdata.xml" "$APPDIR/usr/share/metainfo/io.github.artur282.aureastudio.appdata.xml"
+install -d "$APPDIR/usr/share/aurea-studio"
+cp -R "$VOICES" "$APPDIR/usr/share/aurea-studio/voices"
 cat > "$APPDIR/AppRun" <<'APPRUN'
 #!/usr/bin/env bash
 exec "${APPDIR}/usr/bin/aurea-studio" "$@"

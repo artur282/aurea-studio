@@ -365,6 +365,11 @@ async fn run(cli: Cli) -> Result<(), CliError> {
         command,
     } = cli;
     let workspace = Workspace::new(data_dir)?;
+    match aurea_pipeline::install_bundled_voices(&workspace) {
+        Ok(0) => {}
+        Ok(count) => eprintln!("Installed {count} bundled voice(s)"),
+        Err(error) => eprintln!("warning: cannot install the bundled voice: {error}"),
+    }
     let Some(command) = command else {
         aurea_ui::run(workspace)?;
         return Ok(());

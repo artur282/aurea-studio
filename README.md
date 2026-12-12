@@ -8,7 +8,7 @@ Prepara tus audiolibros en el escritorio, con voces locales y sin nube, y pásal
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Status: M1–M8](https://img.shields.io/badge/status-M1%E2%80%93M8%20%C2%B7%20v1.3-brightgreen)](ROADMAP.md)
 
-> **Status: M1–M8 complete on Linux, macOS and Windows (v1.5.0), with post-v1 OCR, batch conversion, update checks and waveform previews.** EPUB and text-PDF import, scanned-PDF OCR (optional Poppler + Tesseract), the SQLite library, app-managed Piper and voice downloads, the Piper/FFmpeg pipeline, sentence marks, resumable conversion, batch conversion, an explicit update check, a peak waveform preview, a desktop workshop (egui/eframe) with settings and export, an MCP stdio server and Debian/AppImage/tarball packaging all work and are covered by tests. Real end-to-end: the app downloaded Piper 1.2.0 and a Spanish voice, imported EPUB, text-PDF and scanned-PDF books, converted them and produced valid Ogg/Opus files plus per-sentence marks. GPUI was rejected after the G4 probe (ADR 0004). The CI also builds unsigned macOS (Intel and Apple Silicon) and Windows binaries with native keyrings and app-managed Piper (ADR 0011).
+> **Status: M1–M8 complete on Linux, macOS and Windows (v1.6.0), with post-v1 OCR, batch conversion, update checks and waveform previews.** EPUB and text-PDF import, scanned-PDF OCR (optional Poppler + Tesseract), the SQLite library, app-managed Piper and voice downloads, the Piper/FFmpeg pipeline, sentence marks, resumable conversion, batch conversion, an explicit update check, a peak waveform preview, a desktop workshop (egui/eframe) with settings and export, an MCP stdio server and Debian/AppImage/tarball packaging all work and are covered by tests. Real end-to-end: the app downloaded Piper 1.2.0 and a Spanish voice, imported EPUB, text-PDF and scanned-PDF books, converted them and produced valid Ogg/Opus files plus per-sentence marks. GPUI was rejected after the G4 probe (ADR 0004). The CI also builds unsigned macOS (Intel and Apple Silicon) and Windows binaries with native keyrings and app-managed Piper (ADR 0011).
 
 ## Why Aurea Studio
 
@@ -22,7 +22,7 @@ The target is Linux with an egui/eframe desktop shell. The CLI, the UI and the M
 - `aurea-core`: domain model (book, chapter, sentence, voice, job), UUIDv7 ids, RFC 3339 timestamps, job state machine, marks schema with validation, deterministic text normalization and language-aware sentence splitting (protects titles, decimals, URLs, emails and dialogue).
 - `aurea-import`: EPUB container, OPF metadata, spine reading order, cover extraction, HTML-to-paragraph extraction, DRM/encryption rejection, SHA-256 content hashes and a configurable size limit. PDF imports the text layer page by page (page fallback chapters, Info metadata, encrypted files rejected) and falls back to Poppler + Tesseract OCR when the PDF has no text layer (ADR 0009).
 - `aurea-store`: SQLite (bundled) migrations for the plan schema, books/chapters/sentences, voices, jobs and `job_chapters`, settings, cascade deletes and crash recovery (`running` jobs become `paused`).
-- `aurea-tts`: Piper subprocess with `--length_scale = 1 / speed`, FFmpeg Ogg/Opus encoding, real WAV frame durations, sentence marks, atomic output, cancellation and temp cleanup, voice folder inspection and local installation.
+- `aurea-tts`: Piper subprocess with `--length_scale = 1 / speed`, FFmpeg Ogg/Opus encoding, real WAV frame durations, sentence marks, atomic output, cancellation and temp cleanup, voice folder inspection, local installation and discovery of installer-bundled voices.
 - `aurea-pipeline`: one service layer (import, voice installation, conversion with job selection, resume cache, progress, assembly, metadata, export and an optional peak waveform cache) shared by the CLI, the desktop UI and MCP.
 - `aurea-voices`: public voice catalog (Hugging Face), MD5-verified voice downloads and the app-managed Piper runtime download.
 - `aurea-ui`: egui/eframe desktop shell with library, EPUB/PDF import, convert with live progress and cancel, a voice catalog with in-app downloads, jobs, export and a settings screen (folders, defaults, keep-temp, theme and UI scale) persisted in SQLite.
@@ -31,7 +31,7 @@ The target is Linux with an egui/eframe desktop shell. The CLI, the UI and the M
 - AI core: provider types, async provider trait, registry, JSON config, built-in catalog, OS-keyring secret store (kernel keyutils on Linux) with an environment fallback, and OpenAI-compatible, Anthropic, Gemini and mock adapters. AI is optional; conversion never calls a model.
 - `mcp-kit`: tool registry with JSON Schema, read-only default, `--allow-write` guard and a JSON-RPC stdio server.
 - Packaging: `scripts/package.sh` builds the tarball, a `.deb` with desktop entry/icon/AppStream metadata, an AppImage when `APPIMAGETOOL` is available, and a CycloneDX SBOM. The tag workflow publishes all artifacts with `SHA256SUMS` (ADR 0008).
-- 109 tests; no network is required. Real audio tests are gated by `AUREA_AUDIO_TESTS=1`; network catalog tests by `AUREA_NETWORK_TESTS=1`; OCR tests by `AUREA_OCR_TESTS=1`.
+- 110 tests; no network is required. Real audio tests are gated by `AUREA_AUDIO_TESTS=1`; network catalog tests by `AUREA_NETWORK_TESTS=1`; OCR tests by `AUREA_OCR_TESTS=1`.
 
 ## Run it
 
@@ -81,36 +81,36 @@ Download the artifacts from the [latest release](https://github.com/artur282/aur
 **Linux**
 
     # Debian/Ubuntu
-    sudo apt install ./aurea-studio_1.5.0_amd64.deb
+    sudo apt install ./aurea-studio_1.6.0_amd64.deb
 
     # AppImage (no installation)
-    chmod +x aurea-studio-1.5.0-x86_64.AppImage
-    ./aurea-studio-1.5.0-x86_64.AppImage
+    chmod +x aurea-studio-1.6.0-x86_64.AppImage
+    ./aurea-studio-1.6.0-x86_64.AppImage
 
     # Portable tarball
-    tar -xzf aurea-studio-v1.5.0-x86_64-unknown-linux-gnu.tar.gz
+    tar -xzf aurea-studio-v1.6.0-x86_64-unknown-linux-gnu.tar.gz
 
 **macOS** (unsigned; Intel and Apple Silicon)
 
     # Recommended: DMG, drag Aurea Studio.app to Applications
-    open aurea-studio-v1.5.0-aarch64-apple-darwin.dmg      # Apple Silicon
-    open aurea-studio-v1.5.0-x86_64-apple-darwin.dmg       # Intel
+    open aurea-studio-v1.6.0-aarch64-apple-darwin.dmg      # Apple Silicon
+    open aurea-studio-v1.6.0-x86_64-apple-darwin.dmg       # Intel
 
     # The first launch needs right-click > Open because the app is unsigned.
     # Portable alternative:
-    tar -xzf aurea-studio-v1.5.0-x86_64-apple-darwin.tar.gz
+    tar -xzf aurea-studio-v1.6.0-x86_64-apple-darwin.tar.gz
     ./aurea-studio ui
 
 **Windows** (unsigned)
 
     # Installer: Start Menu entry, optional desktop shortcut and uninstaller
-    .\aurea-studio-1.5.0-x86_64-pc-windows-msvc-setup.exe
+    .\aurea-studio-1.6.0-x86_64-pc-windows-msvc-setup.exe
 
     # Portable alternative
-    Expand-Archive aurea-studio-v1.5.0-x86_64-pc-windows-msvc.zip
+    Expand-Archive aurea-studio-v1.6.0-x86_64-pc-windows-msvc.zip
     .\aurea-studio.exe ui
 
-FFmpeg is a system dependency on every platform. Piper and the voices are downloaded from inside the app (Voices tab, or `piper install` / `voices download`). The Linux artifacts are built on Ubuntu 24.04; the macOS and Windows binaries are built on GitHub runners. There is no auto-update.
+FFmpeg is a system dependency on every platform. The installers bundle **es_ES-carlfm-x_low** (public domain, 16 kHz), which is installed into the workspace on first start so the first conversion works offline. Piper and every other voice are downloaded from inside the app (Voices tab, or `piper install` / `voices download`). The Linux artifacts are built on Ubuntu 24.04; the macOS and Windows binaries are built on GitHub runners. There is no auto-update.
 
 ## Marks
 
@@ -191,7 +191,7 @@ Rules: `aurea-core` has no UI and no I/O beyond the filesystem types it stores; 
 - Poppler (`pdftoppm`) and Tesseract with the desired language data only for scanned PDFs; without them text-layer PDFs still work
 - macOS: `brew install ffmpeg poppler tesseract`; Windows: install FFmpeg with `winget` or Chocolatey, and Tesseract/Poppler only for scans
 
-Piper and the voices are downloaded by the app (`aurea-studio piper install`, `voices download`). The managed runtime supports Linux x86_64/aarch64/armv7l, macOS x86_64/aarch64 and Windows x86_64. Network access happens only for those explicit commands or the matching UI buttons. Real audio tests run only with `AUREA_AUDIO_TESTS=1`; network catalog tests with `AUREA_NETWORK_TESTS=1`; OCR tests with `AUREA_OCR_TESTS=1`.
+The installers include the bundled public-domain voice. Piper and any additional voice are downloaded by the app (`aurea-studio piper install`, `voices download`). The managed runtime supports Linux x86_64/aarch64/armv7l, macOS x86_64/aarch64 and Windows x86_64. Network access happens only for those explicit commands or the matching UI buttons. Real audio tests run only with `AUREA_AUDIO_TESTS=1`; network catalog tests with `AUREA_NETWORK_TESTS=1`; OCR tests with `AUREA_OCR_TESTS=1`.
 
 ## Development
 

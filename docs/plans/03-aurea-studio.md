@@ -78,7 +78,7 @@
 ### 3.3 Voices
 
 - Piper voices: language, name, quality, size, sample rate.
-- Install/remove voices from a local folder; checksum; no network required.
+- Install/remove voices from a local folder; checksum; no network required. Installers bundle the public-domain `es_ES-carlfm-x_low` voice (ADR 0015).
 - Preview a sample sentence; speed control; volume.
 - Per-book voice selection; default voice per language.
 
@@ -392,7 +392,7 @@ CI: `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, CLI/MCP tests
 - Windows: unsigned Inno Setup installer and portable zip; optional Authenticode (ADR 0011, ADR 0014).
 - GitHub Releases with checksums and SBOM.
 - No auto-update in v1; document manual upgrade.
-- Runtime dependencies: Piper voices (download/manual), FFmpeg (system or bundled later).
+- Runtime dependencies: one bundled default voice, additional Piper voices via download/manual; FFmpeg stays external (ADR 0012).
 
 ---
 
@@ -428,7 +428,7 @@ Definition of done: see `00-shared-platform.md` §10 plus the audio/marks proof.
 
 Open questions:
 
-- Which Piper voices ship as the default set (size vs quality)?
+- The default voice is bundled (`es_ES-carlfm-x_low`, ADR 0015); other voices are optional downloads.
 - FFmpeg stays a documented system dependency on every platform (ADR 0012).
 - The waveform preview shipped post-v1 (ADR 0010).
 - Is GPUI stable enough for the library/queue UI, or do we need a fallback plan?

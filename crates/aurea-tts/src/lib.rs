@@ -55,6 +55,24 @@ pub fn binary_version(path: &std::path::Path) -> Option<String> {
     None
 }
 
+/// Finds the read-only voices directory shipped inside an installer.
+///
+/// Linux .deb/AppImage: `<prefix>/share/aurea-studio/voices`.
+/// macOS: `Contents/Resources/voices` inside the .app.
+/// Windows and portable tarballs: `voices` beside the executable.
+/// A development checkout has no bundled directory and returns `None`.
+pub fn bundled_voices_dir() -> Option<PathBuf> {
+    let executable = std::env::current_exe().ok()?;
+    let base = executable.parent()?;
+    [
+        base.join("../share/aurea-studio/voices"),
+        base.join("voices"),
+        base.join("../Resources/voices"),
+    ]
+    .into_iter()
+    .find(|candidate| candidate.is_dir())
+}
+
 /// Looks up an executable in `PATH`.
 pub fn find_binary(name: &str) -> Result<PathBuf, CoreError> {
     let candidate = PathBuf::from(name);
