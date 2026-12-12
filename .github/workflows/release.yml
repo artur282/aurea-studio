@@ -91,6 +91,12 @@ jobs:
           pattern: aurea-studio-*
           merge-multiple: true
           path: dist
+      - name: Checksums
+        run: |
+          cd dist
+          rm -f SHA256SUMS
+          sha256sum * | sort -k2 > SHA256SUMS
+          cat SHA256SUMS
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*
