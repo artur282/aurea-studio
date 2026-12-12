@@ -32,6 +32,8 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: ./scripts/package-macos.sh "" "${{ matrix.target }}"
+      - name: Smoke test DMG
+        run: ./scripts/smoke-macos.sh
       - uses: actions/upload-artifact@v4
         with:
           name: installer-macos-${{ matrix.target }}
@@ -55,6 +57,9 @@ jobs:
           WINDOWS_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 }}
           WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         run: ./scripts/package-windows.ps1
+      - name: Smoke test installer
+        shell: pwsh
+        run: ./scripts/smoke-windows.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: installer-windows

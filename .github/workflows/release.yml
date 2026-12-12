@@ -78,6 +78,13 @@ jobs:
           WINDOWS_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 }}
           WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         run: ./scripts/package-windows.ps1 -Target "${{ matrix.target }}"
+      - name: Smoke test macOS DMG
+        if: runner.os == 'macOS'
+        run: ./scripts/smoke-macos.sh
+      - name: Smoke test Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/smoke-windows.ps1
       - name: Package (Unix)
         if: runner.os != 'Windows'
         shell: bash
