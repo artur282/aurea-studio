@@ -256,8 +256,10 @@ fn previous_word(paragraph: &str, byte: usize) -> &str {
         .len();
     let word = &prefix[..trimmed_len];
     let start = word
-        .rfind(|c: char| !c.is_alphanumeric())
-        .map_or(0, |position| position + 1);
+        .char_indices()
+        .rev()
+        .find(|(_, character)| !character.is_alphanumeric())
+        .map_or(0, |(position, character)| position + character.len_utf8());
     &word[start..]
 }
 
@@ -396,6 +398,12 @@ mod tests {
     fn keeps_quoted_spans_together() {
         let sentences = split_sentences("Dijo: \"Vamos.\" Y se fue.", "es");
         assert_eq!(sentences, vec!["Dijo: \"Vamos.\"", "Y se fue."]);
+    }
+
+    #[test]
+    fn previous_word_handles_multibyte_delimiters() {
+        assert_eq!(previous_word("a «b", 5), "b");
+        assert_eq!(previous_word("a \u{2060}b", 6), "b");
     }
 
     #[test]
