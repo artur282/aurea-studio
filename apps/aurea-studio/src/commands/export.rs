@@ -35,7 +35,7 @@ pub fn run(workspace: &Workspace, options: ExportOptions) -> Result<(), CoreErro
         return Err(CoreError::InvalidInput("book id is required".to_owned()));
     }
     let id = Id::from(book_id.as_str());
-    let store = workspace.open_store()?;
+    let store = workspace.open_store_read_only()?;
     let sidecars = if android_sidecars {
         export_android_sidecars(&store, &workspace.output_dir(), &id)?.len()
     } else {

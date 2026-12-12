@@ -30,7 +30,7 @@ impl UiModel {
 
     /// Reloads books, voices and jobs from disk.
     pub fn refresh(&mut self) -> Result<(), CoreError> {
-        let store = self.workspace.open_store()?;
+        let store = self.workspace.open_store_read_only()?;
         self.books = store.list_books()?;
         self.jobs = store.list_jobs()?;
         self.voices = list_voices(&self.workspace)?;

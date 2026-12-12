@@ -314,7 +314,7 @@ impl StudioApp {
                 let saved = self
                     .model
                     .workspace
-                    .open_store()
+                    .open_store_writable()
                     .and_then(|mut store| self.settings.save(&mut store));
                 match saved {
                     Ok(()) => {

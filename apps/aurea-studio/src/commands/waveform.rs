@@ -14,7 +14,7 @@ pub struct WaveformSettings {
 
 /// Prints or refreshes the peak waveform of a converted bundle.
 pub fn run(workspace: &Workspace, settings: WaveformSettings) -> Result<(), CoreError> {
-    let store = workspace.open_store()?;
+    let store = workspace.open_store_read_only()?;
     let book_id = Id::from(settings.book_id);
     let (book, bundle) = bundle_dir(&store, &workspace.output_dir(), &book_id)?;
     let ffmpeg = aurea_tts::find_binary("ffmpeg")?;

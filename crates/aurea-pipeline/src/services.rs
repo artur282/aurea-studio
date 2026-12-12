@@ -36,7 +36,7 @@ pub fn import_book_with(
     options: &aurea_import::ImportOptions,
 ) -> Result<ImportSummary, CoreError> {
     let imported = aurea_import::import_with(path, options)?;
-    let mut store = workspace.open_store()?;
+    let mut store = workspace.open_store_writable()?;
     if let Some(existing) = store.find_book_by_hash(&imported.source_hash)? {
         return summary(workspace, &store, existing, ImportStatus::Duplicate);
     }
@@ -115,7 +115,7 @@ pub fn install_voice(workspace: &Workspace, source: &Path) -> Result<VoiceInfo, 
 
 /// Caches an already-downloaded voice in the store.
 pub fn record_voice(workspace: &Workspace, info: &VoiceInfo) -> Result<(), CoreError> {
-    let mut store = workspace.open_store()?;
+    let mut store = workspace.open_store_writable()?;
     store.upsert_voice(&Voice {
         id: info.id.clone(),
         name: info.name.clone(),
