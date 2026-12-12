@@ -7,6 +7,7 @@ mod app;
 mod convert;
 mod downloads;
 mod model;
+pub mod theme;
 
 pub use app::run;
 pub use convert::{start, ConvertHandle, ConvertOutcome, ConvertState};
