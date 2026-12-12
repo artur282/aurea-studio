@@ -214,9 +214,10 @@ fn apply_style(context: &egui::Context, theme: egui::Theme, dark: bool) {
     visuals.widgets.open.bg_fill = palette.surface_high;
     visuals.widgets.open.bg_stroke = Stroke::new(1.0, palette.border);
     style.visuals = visuals;
-    style.spacing.item_spacing = Vec2::new(10.0, 10.0);
-    style.spacing.button_padding = Vec2::new(12.0, 8.0);
-    style.spacing.interact_size = Vec2::new(44.0, 40.0);
+    style.spacing.item_spacing = Vec2::new(8.0, 6.0);
+    style.spacing.button_padding = Vec2::new(10.0, 5.0);
+    style.spacing.interact_size = Vec2::new(38.0, 32.0);
+    style.spacing.slider_width = 150.0;
     style.spacing.scroll = egui::style::ScrollStyle::solid();
     context.set_style_of(theme, style);
 }
@@ -224,7 +225,7 @@ fn apply_style(context: &egui::Context, theme: egui::Theme, dark: bool) {
 pub fn page_frame(p: &Palette) -> egui::Frame {
     egui::Frame::new()
         .fill(p.paper)
-        .inner_margin(egui::Margin::symmetric(24, 18))
+        .inner_margin(egui::Margin::symmetric(20, 14))
 }
 
 pub fn card_frame(ui: &egui::Ui) -> egui::Frame {
@@ -233,9 +234,9 @@ pub fn card_frame(ui: &egui::Ui) -> egui::Frame {
         .fill(p.surface)
         .stroke(Stroke::new(1.5, p.border))
         .corner_radius(10)
-        .inner_margin(egui::Margin::same(16))
+        .inner_margin(egui::Margin::same(12))
         .shadow(egui::epaint::Shadow {
-            offset: [3, 3],
+            offset: [2, 2],
             blur: 0,
             spread: 0,
             color: p.shadow,
@@ -248,44 +249,100 @@ pub fn flat_card_frame(ui: &egui::Ui) -> egui::Frame {
         .fill(p.surface_low)
         .stroke(Stroke::new(1.0, p.outline))
         .corner_radius(8)
-        .inner_margin(egui::Margin::same(14))
+        .inner_margin(egui::Margin::same(10))
 }
 
-pub fn primary_button(p: &Palette, text: impl Into<String>) -> egui::Button<'static> {
-    egui::Button::new(mono(text).color(p.on_green))
-        .fill(p.green)
-        .stroke(Stroke::new(1.5, p.border))
-        .corner_radius(8)
-        .min_size(Vec2::new(0.0, 40.0))
+/// A Papel button that forces its text color through the widget visuals.
+///
+/// egui 0.38 paints button text with the widget foreground stroke, so a color
+/// inside RichText is ignored. A child scope with explicit fg strokes keeps the
+/// paper/ink contrast correct for filled buttons.
+pub struct PapelButton {
+    text: String,
+    fill: Color32,
+    text_color: Color32,
+    stroke: Stroke,
+    corner_radius: u8,
+    min_height: f32,
 }
 
-pub fn accent_button(p: &Palette, text: impl Into<String>) -> egui::Button<'static> {
-    egui::Button::new(mono(text).color(p.on_green))
-        .fill(p.terracotta)
-        .stroke(Stroke::new(1.5, p.border))
-        .corner_radius(8)
-        .min_size(Vec2::new(0.0, 40.0))
+impl egui::Widget for PapelButton {
+    fn ui(self, ui: &mut egui::Ui) -> egui::Response {
+        let text = self.text;
+        let fill = self.fill;
+        let text_color = self.text_color;
+        let stroke = self.stroke;
+        let radius = self.corner_radius;
+        let min_height = self.min_height;
+        ui.scope(|ui| {
+            let widgets = &mut ui.visuals_mut().widgets;
+            for visuals in [
+                &mut widgets.inactive,
+                &mut widgets.hovered,
+                &mut widgets.active,
+                &mut widgets.open,
+            ] {
+                visuals.fg_stroke.color = text_color;
+            }
+            ui.add(
+                egui::Button::new(mono(text))
+                    .fill(fill)
+                    .stroke(stroke)
+                    .corner_radius(radius)
+                    .min_size(Vec2::new(0.0, min_height)),
+            )
+        })
+        .inner
+    }
 }
 
-pub fn ghost_button(p: &Palette, text: impl Into<String>) -> egui::Button<'static> {
-    egui::Button::new(mono(text).color(p.ink))
-        .fill(p.surface_low)
-        .stroke(Stroke::new(1.0, p.border))
-        .corner_radius(8)
-        .min_size(Vec2::new(0.0, 36.0))
+pub fn primary_button(p: &Palette, text: impl Into<String>) -> PapelButton {
+    PapelButton {
+        text: text.into(),
+        fill: p.green,
+        text_color: p.on_green,
+        stroke: Stroke::new(1.5, p.border),
+        corner_radius: 8,
+        min_height: 34.0,
+    }
 }
 
-pub fn nav_chip(p: &Palette, selected: bool, text: impl Into<String>) -> egui::Button<'static> {
-    let (fill, color, stroke) = if selected {
+pub fn accent_button(p: &Palette, text: impl Into<String>) -> PapelButton {
+    PapelButton {
+        text: text.into(),
+        fill: p.terracotta,
+        text_color: p.on_green,
+        stroke: Stroke::new(1.5, p.border),
+        corner_radius: 8,
+        min_height: 34.0,
+    }
+}
+
+pub fn ghost_button(p: &Palette, text: impl Into<String>) -> PapelButton {
+    PapelButton {
+        text: text.into(),
+        fill: p.surface_low,
+        text_color: p.ink,
+        stroke: Stroke::new(1.0, p.border),
+        corner_radius: 8,
+        min_height: 30.0,
+    }
+}
+
+pub fn nav_chip(p: &Palette, selected: bool, text: impl Into<String>) -> PapelButton {
+    let (fill, text_color, stroke) = if selected {
         (p.green, p.on_green, Stroke::new(1.5, p.border))
     } else {
         (p.surface, p.ink, Stroke::new(1.0, p.outline))
     };
-    egui::Button::new(mono(text).color(color))
-        .fill(fill)
-        .stroke(stroke)
-        .corner_radius(99)
-        .min_size(Vec2::new(0.0, 36.0))
+    PapelButton {
+        text: text.into(),
+        fill,
+        text_color,
+        stroke,
+        corner_radius: 99,
+        min_height: 30.0,
+    }
 }
 
 pub fn dot(ui: &mut egui::Ui, color: Color32) {

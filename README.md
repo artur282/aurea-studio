@@ -8,7 +8,7 @@ Prepara tus audiolibros en el escritorio, con voces locales y sin nube, y pásal
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Status: M1–M8](https://img.shields.io/badge/status-M1%E2%80%93M8%20%C2%B7%20v1.9-brightgreen)](ROADMAP.md)
 
-> **Status: M1–M8 complete on Linux, macOS and Windows (v1.9.0), with post-v1 OCR, batch conversion, update checks, waveform previews, the Papel desktop design and the chapter editor.** EPUB and text-PDF import, scanned-PDF OCR (optional Poppler + Tesseract), the SQLite library, app-managed Piper and voice downloads, the Piper/FFmpeg pipeline, sentence marks, resumable conversion, batch conversion, an explicit update check, a peak waveform preview, a desktop workshop (egui/eframe) with settings and export, an MCP stdio server and Debian/AppImage/tarball packaging all work and are covered by tests. Real end-to-end: the app downloaded Piper 1.2.0 and a Spanish voice, imported EPUB, text-PDF and scanned-PDF books, converted them and produced valid Ogg/Opus files plus per-sentence marks. GPUI was rejected after the G4 probe (ADR 0004). The CI also builds unsigned macOS (Intel and Apple Silicon) and Windows binaries with native keyrings and app-managed Piper (ADR 0011).
+> **Status: M1–M8 complete on Linux, macOS and Windows (v1.10.0), with post-v1 OCR, batch conversion, update checks, waveform previews, the compact Papel desktop design and the chapter editor.** EPUB and text-PDF import, scanned-PDF OCR (optional Poppler + Tesseract), the SQLite library, app-managed Piper and voice downloads, the Piper/FFmpeg pipeline, sentence marks, resumable conversion, batch conversion, an explicit update check, a peak waveform preview, a desktop workshop (egui/eframe) with settings and export, an MCP stdio server and Debian/AppImage/tarball packaging all work and are covered by tests. Real end-to-end: the app downloaded Piper 1.2.0 and a Spanish voice, imported EPUB, text-PDF and scanned-PDF books, converted them and produced valid Ogg/Opus files plus per-sentence marks. GPUI was rejected after the G4 probe (ADR 0004). The CI also builds unsigned macOS (Intel and Apple Silicon) and Windows binaries with native keyrings and app-managed Piper (ADR 0011).
 
 ## Why Aurea Studio
 
@@ -25,7 +25,7 @@ The target is Linux with an egui/eframe desktop shell. The CLI, the UI and the M
 - `aurea-tts`: Piper subprocess with `--length_scale = 1 / speed`, FFmpeg Ogg/Opus encoding, real WAV frame durations, sentence marks, atomic output, cancellation and temp cleanup, voice folder inspection, local installation and discovery of installer-bundled voices.
 - `aurea-pipeline`: one service layer (import, voice installation, conversion with job selection, resume cache, incremental chapter cache, progress, assembly, metadata, export and an optional peak waveform cache) shared by the CLI, the desktop UI and MCP.
 - `aurea-voices`: public voice catalog (Hugging Face), MD5-verified voice downloads and the app-managed Piper runtime download.
-- `aurea-ui`: egui/eframe desktop shell with the Áurea Papel design (ADR 0016), library, EPUB/PDF import, chapter/sentence editor with persistent overrides and incremental re-render, convert with live progress and cancel, a voice catalog with in-app downloads, jobs, export and a settings screen (folders, defaults, keep-temp, theme and UI scale) persisted in SQLite.
+- `aurea-ui`: egui/eframe desktop shell with the Áurea Papel design (ADR 0016) and the compact workshop layout (ADR 0018): library, EPUB/PDF import, chapter/sentence editor with persistent overrides and incremental re-render, convert/re-render with live progress and cancel, a voice catalog with in-app downloads, compact jobs, conditional export and a settings screen (folders, defaults, keep-temp, theme and UI scale) persisted in SQLite.
 - `aurea-mcp`: MCP stdio server with `list_books`, `list_voices`, `job_status` (read), `convert_book` and `export_to_device` (`--allow-write`), built on `mcp-kit`.
 - CLI: `ui`, `import` (EPUB/PDF, `--ocr-language`, `--no-ocr`), `library list|show|delete`, `voices list|install|catalog|download`, `piper install|status`, `convert` (resume, `--force`, `--keep-temp`, `--json`, `--quiet`), `batch` (language filter, parent output folder, skip existing bundles), `waveform` (peak preview, cached), `export` (folder/zip/LAN, `--android-sidecars` adds per-chapter audio and camelCase sidecars), `jobs list|status`, `update check`, `mcp`, plus `providers list|test|set-key|delete-key`, `models`, `chat` and `version`.
 - AI core: provider types, async provider trait, registry, JSON config, built-in catalog, OS-keyring secret store (kernel keyutils on Linux) with an environment fallback, and OpenAI-compatible, Anthropic, Gemini and mock adapters. AI is optional; conversion never calls a model.
@@ -81,33 +81,33 @@ Download the artifacts from the [latest release](https://github.com/artur282/aur
 **Linux**
 
     # Debian/Ubuntu
-    sudo apt install ./aurea-studio_1.9.0_amd64.deb
+    sudo apt install ./aurea-studio_1.10.0_amd64.deb
 
     # AppImage (no installation)
-    chmod +x aurea-studio-1.9.0-x86_64.AppImage
-    ./aurea-studio-1.9.0-x86_64.AppImage
+    chmod +x aurea-studio-1.10.0-x86_64.AppImage
+    ./aurea-studio-1.10.0-x86_64.AppImage
 
     # Portable tarball
-    tar -xzf aurea-studio-v1.9.0-x86_64-unknown-linux-gnu.tar.gz
+    tar -xzf aurea-studio-v1.10.0-x86_64-unknown-linux-gnu.tar.gz
 
 **macOS** (unsigned; Intel and Apple Silicon)
 
     # Recommended: DMG, drag Aurea Studio.app to Applications
-    open aurea-studio-v1.9.0-aarch64-apple-darwin.dmg      # Apple Silicon
-    open aurea-studio-v1.9.0-x86_64-apple-darwin.dmg       # Intel
+    open aurea-studio-v1.10.0-aarch64-apple-darwin.dmg      # Apple Silicon
+    open aurea-studio-v1.10.0-x86_64-apple-darwin.dmg       # Intel
 
     # The first launch needs right-click > Open because the app is unsigned.
     # Portable alternative:
-    tar -xzf aurea-studio-v1.9.0-x86_64-apple-darwin.tar.gz
+    tar -xzf aurea-studio-v1.10.0-x86_64-apple-darwin.tar.gz
     ./aurea-studio ui
 
 **Windows** (unsigned)
 
     # Installer: Start Menu entry, optional desktop shortcut and uninstaller
-    .\aurea-studio-1.9.0-x86_64-pc-windows-msvc-setup.exe
+    .\aurea-studio-1.10.0-x86_64-pc-windows-msvc-setup.exe
 
     # Portable alternative
-    Expand-Archive aurea-studio-v1.9.0-x86_64-pc-windows-msvc.zip
+    Expand-Archive aurea-studio-v1.10.0-x86_64-pc-windows-msvc.zip
     .\aurea-studio.exe ui
 
 FFmpeg is a system dependency on every platform. The installers bundle **es_ES-carlfm-x_low** (public domain, 16 kHz), which is installed into the workspace on first start so the first conversion works offline. Piper and every other voice are downloaded from inside the app (Voices tab, or `piper install` / `voices download`). The Linux artifacts are built on Ubuntu 24.04; the macOS and Windows binaries are built on GitHub runners. There is no auto-update. Certificate-backed signing and notarization are documented in [`docs/signing.md`](docs/signing.md); without repository secrets the installers stay unsigned.
