@@ -34,7 +34,7 @@ jobs:
         run: ./scripts/package-macos.sh "" "${{ matrix.target }}"
       - name: Smoke test DMG
         run: ./scripts/smoke-macos.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: installer-macos-${{ matrix.target }}
           path: dist/*.dmg
@@ -60,7 +60,7 @@ jobs:
       - name: Smoke test installer
         shell: pwsh
         run: ./scripts/smoke-windows.ps1
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: installer-windows
           path: dist/*-setup.exe
