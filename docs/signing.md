@@ -55,3 +55,9 @@ Without the secrets the installer remains unsigned.
 - Windows: silent install, run `--version`, check the bundled voice, then silent uninstall.
 
 Certificate-backed signing cannot run until the secrets exist; the workflow hooks are already in place.
+## Current repository status (2026-12-12)
+
+- The Windows secrets contain a **self-signed test certificate** (`CN=Aurea Studio Test Signing`, SHA-256 `C2:22:EB:9A:E1:A9:9C:F6:82:57:99:0C:A5:35:26:2C:AF:13:AB:34:6E:A0:12:6E:96:F2:38:32:5D:23:29:01`). `signtool` signs the installer, but `Get-AuthenticodeSignature` reports `UnknownError` because the root is not trusted. SmartScreen still warns.
+- The credentials are stored outside the repository under `~/.config/opencode/secrets/aurea-windows-signing/` with mode 600; never commit or share them.
+- Apple/macOS secrets are **not** configured, so the DMGs remain unsigned. Use a real Developer ID and notarization credentials before distributing macOS builds.
+- To replace the test certificate with a CA-issued one, update the same two secrets; no workflow change is needed.
