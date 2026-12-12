@@ -54,7 +54,7 @@ Without the secrets the installer remains unsigned.
 - macOS: mount the DMG, `codesign --verify --deep --strict`, run `--version` from the app bundle and check the bundled voice.
 - Windows: silent install, run `--version`, check the bundled voice, then silent uninstall.
 
-Certificate-backed signing cannot run until the secrets exist; the workflow hooks are already in place.
+macOS notarization cannot run until the Apple secrets exist. Windows is currently signed with the self-signed test certificate described above.
 ## Current repository status (2026-12-12)
 
 - The Windows secrets contain a **self-signed test certificate** (`CN=Aurea Studio Test Signing`, SHA-256 `C2:22:EB:9A:E1:A9:9C:F6:82:57:99:0C:A5:35:26:2C:AF:13:AB:34:6E:A0:12:6E:96:F2:38:32:5D:23:29:01`). `signtool` signs the installer, but `Get-AuthenticodeSignature` reports `UnknownError` because the root is not trusted. SmartScreen still warns.
