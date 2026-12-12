@@ -21,7 +21,7 @@ function Get-VoiceFile {
     $hash = (Get-FileHash $path -Algorithm MD5).Hash.ToLowerInvariant()
     if ($item.Length -ne $Size -or $hash -ne $Md5) {
         Remove-Item $path -Force
-        throw "checksum mismatch for $Name: size=$($item.Length) md5=$hash"
+        throw "checksum mismatch for ${Name}: size=$($item.Length) md5=$hash"
     }
 }
 
