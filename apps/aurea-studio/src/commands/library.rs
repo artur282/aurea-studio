@@ -5,7 +5,7 @@ use aurea_pipeline::Workspace;
 
 /// Lists every book in the library.
 pub fn list(workspace: &Workspace, as_json: bool) -> Result<(), CoreError> {
-    let store = workspace.open_store()?;
+    let store = workspace.open_store_read_only()?;
     let books = store.list_books()?;
     if as_json {
         println!(
@@ -34,7 +34,7 @@ pub fn list(workspace: &Workspace, as_json: bool) -> Result<(), CoreError> {
 
 /// Shows one book with its chapters and jobs.
 pub fn show(workspace: &Workspace, id: &str, as_json: bool) -> Result<(), CoreError> {
-    let store = workspace.open_store()?;
+    let store = workspace.open_store_read_only()?;
     let book_id = aurea_core::Id::from(id);
     let book = store
         .get_book(&book_id)?

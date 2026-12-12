@@ -78,7 +78,9 @@ pub fn start_piper_install(workspace: Workspace, force: bool) -> TaskHandle {
 /// Builds or refreshes the peak waveform of a converted bundle.
 pub fn start_waveform(workspace: Workspace, book_id: Id, refresh: bool) -> TaskHandle {
     spawn("analyzing waveform", move |_state| {
-        let store = workspace.open_store().map_err(|error| error.to_string())?;
+        let store = workspace
+            .open_store_read_only()
+            .map_err(|error| error.to_string())?;
         let (_, bundle) = bundle_dir(&store, &workspace.output_dir(), &book_id)
             .map_err(|error| error.to_string())?;
         let ffmpeg = aurea_tts::find_binary("ffmpeg").map_err(|error| error.to_string())?;
@@ -98,7 +100,9 @@ pub fn start_export(
     android: bool,
 ) -> TaskHandle {
     spawn("exporting the bundle", move |_state| {
-        let store = workspace.open_store().map_err(|error| error.to_string())?;
+        let store = workspace
+            .open_store_read_only()
+            .map_err(|error| error.to_string())?;
         if android {
             export_android_sidecars(&store, &workspace.output_dir(), &book_id)
                 .map_err(|error| error.to_string())?;

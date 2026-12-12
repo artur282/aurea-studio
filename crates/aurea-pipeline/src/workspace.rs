@@ -73,7 +73,8 @@ impl Workspace {
         Ok(store)
     }
 
-    /// Opens the library database without recovering jobs (read-only screens).
+    /// Opens the library database without recovering jobs. The database can
+    /// still be initialized or migrated if needed.
     pub fn open_store_read_only(&self) -> Result<Store, CoreError> {
         std::fs::create_dir_all(&self.root)?;
         Store::open(&self.db_path())
