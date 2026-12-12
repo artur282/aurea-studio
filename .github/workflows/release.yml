@@ -19,9 +19,17 @@ jobs:
         run: cargo build --release -p aurea-studio
       - name: Packaging tools
         run: |
+          # The runner image ships an unrelated Microsoft apt repository that
+          # can return 403 and break apt-get update. Keep only Ubuntu sources.
+          for file in /etc/apt/sources.list.d/*; do
+            [ -e "$file" ] || continue
+            if grep -q 'packages.microsoft.com' "$file"; then
+              sudo rm -f "$file"
+            fi
+          done
           sudo apt-get update
           sudo apt-get install -y dpkg-dev appstream
-          curl -fsSL -o "$RUNNER_TEMP/appimagetool" \
+          curl --retry 5 --retry-delay 5 --retry-all-errors -fsSL -o "$RUNNER_TEMP/appimagetool" \
             https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
           chmod +x "$RUNNER_TEMP/appimagetool"
       - name: Package
