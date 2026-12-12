@@ -20,9 +20,10 @@ pub use services::{
 pub use settings::{Settings, Theme};
 pub use workspace::Workspace;
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
-use std::sync::Arc;
+use std::sync::{mpsc, Arc, Mutex};
 
 use aurea_core::{
     now_rfc3339, BookMarks, Chapter, CoreError, Id, Job, JobChapter, JobStatus, Sentence,
@@ -298,7 +299,10 @@ fn convert_chapters(
     progress: &mut dyn FnMut(Progress),
 ) -> Result<Vec<ChapterAudio>, CoreError> {
     let total = chapters.len();
-    let mut audios = Vec::with_capacity(total);
+    let mut audios: Vec<Option<ChapterAudio>> = (0..total).map(|_| None).collect();
+    let mut completed = 0_usize;
+    let mut tasks = Vec::new();
+
     for (position, (chapter, sentences)) in chapters.iter().enumerate() {
         let audio_path = chapters_dir.join(format!("chapter_{:05}.opus", chapter.index));
         let marks_path = chapters_dir.join(format!("chapter_{:05}.marks.json", chapter.index));
@@ -308,42 +312,95 @@ fn convert_chapters(
                 && audio_path.is_file()
                 && marks_path.is_file()
         });
-        let audio = if reusable {
+        if reusable {
             let raw = std::fs::read_to_string(&marks_path)?;
-            serde_json::from_str::<ChapterAudio>(&raw).map_err(|error| {
+            let audio = serde_json::from_str::<ChapterAudio>(&raw).map_err(|error| {
                 CoreError::Storage(format!(
                     "invalid chapter marks {}: {error}",
                     marks_path.display()
                 ))
-            })?
-        } else {
-            let texts: Vec<String> = sentences
+            })?;
+            audios[position] = Some(audio.clone());
+            completed += 1;
+            progress(Progress::Chapter {
+                position: completed,
+                total,
+                title: chapter.title.clone(),
+                duration_ms: audio.duration_ms,
+                reused: true,
+            });
+            job.progress = completed as f32 / total as f32;
+            job.updated_at = now_rfc3339();
+            store.update_job(job)?;
+            continue;
+        }
+        if sentences.is_empty() {
+            continue;
+        }
+        tasks.push((
+            position,
+            chapter.index,
+            chapter.title.clone(),
+            sentences
                 .iter()
                 .map(|sentence| sentence.text.clone())
-                .collect();
-            if texts.is_empty() {
-                continue;
-            }
-            let work_dir = job_dir.join(format!("work_{:05}", chapter.index));
-            let options = ConvertOptions {
-                speed: request.speed,
-                keep_temp: request.keep_temp,
-                bitrate: request
-                    .bitrate
-                    .clone()
-                    .unwrap_or_else(|| aurea_tts::DEFAULT_OPUS_BITRATE.to_owned()),
-                cancel: request.cancel.clone(),
-            };
-            let audio = convert_chapter(
-                synthesizer,
-                encoder,
-                chapter.index,
-                &chapter.title,
-                &texts,
-                &work_dir,
-                &audio_path,
-                &options,
-            )?;
+                .collect::<Vec<_>>(),
+            audio_path,
+            marks_path,
+            job_dir.join(format!("work_{:05}", chapter.index)),
+        ));
+    }
+
+    if tasks.is_empty() {
+        return Ok(audios.into_iter().flatten().collect());
+    }
+
+    let workers = piper_workers().min(tasks.len());
+    let queue = Arc::new(Mutex::new(VecDeque::from(tasks)));
+    let (sender, receiver) = mpsc::channel();
+    let scope_result = std::thread::scope(|scope| -> Result<(), CoreError> {
+        for _ in 0..workers {
+            let queue = Arc::clone(&queue);
+            let sender = sender.clone();
+            scope.spawn(move || loop {
+                let task = queue.lock().expect("chapter queue poisoned").pop_front();
+                let Some((position, chapter_index, title, texts, audio_path, marks_path, work_dir)) =
+                    task
+                else {
+                    break;
+                };
+                let options = ConvertOptions {
+                    speed: request.speed,
+                    keep_temp: request.keep_temp,
+                    bitrate: request
+                        .bitrate
+                        .clone()
+                        .unwrap_or_else(|| aurea_tts::DEFAULT_OPUS_BITRATE.to_owned()),
+                    cancel: request.cancel.clone(),
+                };
+                let result = convert_chapter(
+                    synthesizer,
+                    encoder,
+                    chapter_index,
+                    &title,
+                    &texts,
+                    &work_dir,
+                    &audio_path,
+                    &options,
+                );
+                if sender
+                    .send((position, audio_path, marks_path, result))
+                    .is_err()
+                {
+                    break;
+                }
+            });
+        }
+        drop(sender);
+
+        for (position, audio_path, marks_path, result) in receiver {
+            let audio = result?;
+            let (chapter, _) = &chapters[position];
             let value = serde_json::to_value(&audio).map_err(|error| {
                 CoreError::Storage(format!("cannot serialize chapter marks: {error}"))
             })?;
@@ -355,21 +412,37 @@ fn convert_chapters(
                 audio_path: Some(audio_path),
                 duration_ms: Some(audio.duration_ms),
             })?;
-            audio
-        };
-        progress(Progress::Chapter {
-            position: position + 1,
-            total,
-            title: chapter.title.clone(),
-            duration_ms: audio.duration_ms,
-            reused: reusable,
-        });
-        audios.push(audio);
-        job.progress = (position + 1) as f32 / total as f32;
-        job.updated_at = now_rfc3339();
-        store.update_job(job)?;
-    }
-    Ok(audios)
+            completed += 1;
+            progress(Progress::Chapter {
+                position: completed,
+                total,
+                title: chapter.title.clone(),
+                duration_ms: audio.duration_ms,
+                reused: false,
+            });
+            audios[position] = Some(audio);
+            job.progress = completed as f32 / total as f32;
+            job.updated_at = now_rfc3339();
+            store.update_job(job)?;
+        }
+        Ok(())
+    });
+    scope_result?;
+    Ok(audios.into_iter().flatten().collect())
+}
+
+fn piper_workers() -> usize {
+    let configured = std::env::var("AUREA_PIPER_JOBS")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok());
+    let cores = std::thread::available_parallelism()
+        .map(|count| count.get())
+        .unwrap_or(1);
+    worker_count(configured, cores)
+}
+
+fn worker_count(configured: Option<usize>, cores: usize) -> usize {
+    configured.unwrap_or_else(|| cores.clamp(1, 4)).clamp(1, 8)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -453,4 +526,18 @@ fn write_json_atomic(path: &Path, value: &serde_json::Value) -> Result<(), CoreE
     std::fs::write(&temporary, json)?;
     std::fs::rename(&temporary, path)
         .map_err(|error| CoreError::Io(format!("cannot publish {}: {error}", path.display())))
+}
+
+#[cfg(test)]
+mod worker_tests {
+    use super::worker_count;
+
+    #[test]
+    fn worker_count_is_bounded_and_defaults_to_four() {
+        assert_eq!(worker_count(None, 1), 1);
+        assert_eq!(worker_count(None, 12), 4);
+        assert_eq!(worker_count(Some(1), 12), 1);
+        assert_eq!(worker_count(Some(8), 12), 8);
+        assert_eq!(worker_count(Some(0), 12), 1);
+    }
 }
