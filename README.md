@@ -81,14 +81,14 @@ Download the artifacts from the [latest release](https://github.com/artur282/aur
 **Linux**
 
     # Debian/Ubuntu
-    sudo apt install ./aurea-studio_1.4.2_amd64.deb
+    sudo apt install ./aurea-studio_1.5.0_amd64.deb
 
     # AppImage (no installation)
-    chmod +x aurea-studio-1.4.2-x86_64.AppImage
-    ./aurea-studio-1.4.2-x86_64.AppImage
+    chmod +x aurea-studio-1.5.0-x86_64.AppImage
+    ./aurea-studio-1.5.0-x86_64.AppImage
 
     # Portable tarball
-    tar -xzf aurea-studio-v1.4.2-x86_64-unknown-linux-gnu.tar.gz
+    tar -xzf aurea-studio-v1.5.0-x86_64-unknown-linux-gnu.tar.gz
 
 **macOS** (unsigned; Intel and Apple Silicon)
 
