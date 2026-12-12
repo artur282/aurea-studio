@@ -110,7 +110,7 @@ Download the artifacts from the [latest release](https://github.com/artur282/aur
     Expand-Archive aurea-studio-v1.6.0-x86_64-pc-windows-msvc.zip
     .\aurea-studio.exe ui
 
-FFmpeg is a system dependency on every platform. The installers bundle **es_ES-carlfm-x_low** (public domain, 16 kHz), which is installed into the workspace on first start so the first conversion works offline. Piper and every other voice are downloaded from inside the app (Voices tab, or `piper install` / `voices download`). The Linux artifacts are built on Ubuntu 24.04; the macOS and Windows binaries are built on GitHub runners. There is no auto-update.
+FFmpeg is a system dependency on every platform. The installers bundle **es_ES-carlfm-x_low** (public domain, 16 kHz), which is installed into the workspace on first start so the first conversion works offline. Piper and every other voice are downloaded from inside the app (Voices tab, or `piper install` / `voices download`). The Linux artifacts are built on Ubuntu 24.04; the macOS and Windows binaries are built on GitHub runners. There is no auto-update. Certificate-backed signing and notarization are documented in [`docs/signing.md`](docs/signing.md); without repository secrets the installers stay unsigned.
 
 ## Marks
 
