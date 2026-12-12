@@ -124,7 +124,7 @@ FFmpeg is a system dependency on every platform. Piper and the voices are downlo
       ]
     }
 
-Áurea still needs its bundle importer. Aurea Studio can already emit the per-chapter camelCase sidecars it consumes: `export --android-sidecars` writes `android/chapter_XXXXX.json` (ADR 0013). The book-level marks schema remains the primary contract for this repository.
+Áurea v1.5.5 imports this bundle directly. Aurea Studio emits the per-chapter camelCase sidecars and audio it consumes: `export --android-sidecars` writes `android/chapter_XXXXX.json` and `android/audio/chapter_XXXXX.opus` (ADR 0013). The book-level marks schema remains the primary contract for this repository.
 
 ## Product plan
 
@@ -210,7 +210,7 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the issue-first workflow and commit
 - MCP `convert_book` blocks the stdio server while it runs (local, single-user v1).
 - Real Piper synthesis and PDF conversion are verified end to end with Piper 1.2.0 and `es_ES-carlfm-x_low`.
 - OCR requires Poppler and Tesseract on `PATH`; a PDF with no text layer fails with exit code 5 and an install hint when they are missing. OCR runs only when the whole PDF lacks a text layer; mixed PDFs keep their text pages and do not OCR image-only pages yet. Long OCR imports are synchronous and have no progress bar.
-- The desktop export can write Áurea camelCase sidecars and per-chapter audio with `--android-sidecars`, including chapter-relative times and UTF-16 offsets (ADR 0013). Áurea still needs its bundle importer; that is tracked in the Android repository.
+- The desktop export writes Áurea camelCase sidecars and per-chapter audio with `--android-sidecars`, including chapter-relative times and UTF-16 offsets (ADR 0013). Áurea v1.5.5 imports the resulting zip as a ready book, verified on the AVD.
 - macOS and Windows binaries are unsigned and have no native installer, notarization or auto-update. Gatekeeper/SmartScreen warnings are expected (ADR 0011).
 - FFmpeg is not bundled; a static build can be selected with `AUREA_FFMPEG` (ADR 0012).
 - The provider catalog is a starting point, not a live model registry. AI keys use the native keyring: kernel keyutils, macOS Keychain or Windows Credential Manager.

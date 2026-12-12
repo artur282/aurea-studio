@@ -27,7 +27,7 @@
 
 ## Next
 
-- [ ] Áurea Android bundle importer for the desktop export (cross-repo).
+- [x] Áurea Android bundle importer for the desktop export: Áurea v1.5.5 imports the zip as a ready book with per-chapter audio and sidecars (cross-repo, verified on the AVD).
 
 ## Known gaps
 
