@@ -6,6 +6,7 @@
 ## Decision
 
 - `aurea-studio export <book-id> --to <folder> --android-sidecars` writes `android/chapter_XXXXX.json` inside the bundle before the folder and zip are published. The desktop Export section has the same checkbox.
+- The same export writes `android/audio/chapter_XXXXX.opus`, cut from `book.opus` at the mark boundaries with FFmpeg stream copy (`-c copy`). Áurea can then store one audio file per chapter without splitting Ogg on the phone.
 - Each sidecar follows Áurea's contract: `chapter`, `durationMs`, `voice`, and `utterances` with `i`, `para`, `startMs`, `endMs`, `text`, `charStart`, `charEnd`.
 - Times are relative to the chapter, not the book. The desktop marks stay absolute and are converted by subtracting `chapter.start_ms`.
 - `charStart`/`charEnd` are UTF-16 code-unit offsets into the chapter text, where paragraphs are joined with `\n\n`. Because the SQLite model stores sentences without paragraph offsets, the exporter re-imports the stored source file and recomputes the ranges with `split_sentences_with_offsets`. It matches the recomputed sentence text against the marks and fails with a clear "re-import the book" error if they diverge.

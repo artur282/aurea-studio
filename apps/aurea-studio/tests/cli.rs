@@ -437,6 +437,10 @@ fn import_convert_resume_and_delete() {
     let android_zip = android_summary["zip"].as_str().unwrap();
     let mut zip = zip::ZipArchive::new(std::fs::File::open(android_zip).unwrap()).unwrap();
     assert!(zip.by_name("android/chapter_00000.json").is_ok());
+    assert!(zip.by_name("android/audio/chapter_00000.opus").is_ok());
+    assert!(android_dir
+        .join("el-libro/android/audio/chapter_00001.opus")
+        .is_file());
     let sidecar_path = android_dir
         .join("el-libro")
         .join("android")

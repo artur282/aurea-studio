@@ -7,6 +7,7 @@
 //! maps them onto the existing marks.
 
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use aurea_core::text::split_sentences_with_offsets;
 use aurea_core::{BookMarks, CoreError, Id};
@@ -15,8 +16,9 @@ use serde_json::{json, Value};
 
 use crate::export::bundle_dir;
 
-/// Directory inside the bundle that holds the Android sidecars.
+/// Directory inside the bundle that holds the Android sidecars and audio.
 pub const SIDECAR_DIR: &str = "android";
+const AUDIO_DIR: &str = "audio";
 const PARAGRAPH_SEPARATOR_LEN: usize = 2;
 
 struct SentenceRange {
@@ -43,7 +45,10 @@ pub fn export_android_sidecars(
     let chapters = store.chapters(book_id)?;
     let language = book.language.as_deref().unwrap_or("und");
     let directory = bundle.join(SIDECAR_DIR);
-    std::fs::create_dir_all(&directory)?;
+    let audio_directory = directory.join(AUDIO_DIR);
+    std::fs::create_dir_all(&audio_directory)?;
+    let ffmpeg = aurea_tts::find_binary("ffmpeg")?;
+    let source_audio = bundle.join("book.opus");
 
     let mut written = Vec::new();
     for chapter in chapters {
@@ -111,6 +116,13 @@ pub fn export_android_sidecars(
         std::fs::rename(&temporary, &path).map_err(|error| {
             CoreError::Io(format!("cannot publish {}: {error}", path.display()))
         })?;
+        split_audio(
+            &ffmpeg,
+            &source_audio,
+            &audio_directory.join(format!("chapter_{:05}.opus", chapter.index)),
+            mark_chapter.start_ms,
+            mark_chapter.end_ms - mark_chapter.start_ms,
+        )?;
         written.push(path);
     }
     if written.is_empty() {
@@ -119,6 +131,55 @@ pub fn export_android_sidecars(
         ));
     }
     Ok(written)
+}
+
+/// Cuts one chapter out of the final Opus without re-encoding. `-f opus` is
+/// explicit because FFmpeg cannot infer the muxer from a `.tmp` file name.
+fn split_audio(
+    ffmpeg: &Path,
+    source: &Path,
+    destination: &Path,
+    start_ms: i64,
+    duration_ms: i64,
+) -> Result<(), CoreError> {
+    if duration_ms <= 0 {
+        return Err(CoreError::Import(format!(
+            "chapter at {} ms has no duration",
+            start_ms
+        )));
+    }
+    let start = start_ms as f64 / 1000.0;
+    let duration = duration_ms as f64 / 1000.0;
+    let temporary = PathBuf::from(format!("{}.tmp", destination.display()));
+    let output = Command::new(ffmpeg)
+        .args([
+            "-v",
+            "error",
+            "-y",
+            "-ss",
+            &format!("{start:.3}"),
+            "-i",
+            source.to_str().unwrap_or_default(),
+            "-t",
+            &format!("{duration:.3}"),
+            "-c",
+            "copy",
+            "-f",
+            "opus",
+            temporary.to_str().unwrap_or_default(),
+        ])
+        .output()
+        .map_err(|error| CoreError::Io(format!("cannot run ffmpeg: {error}")))?;
+    if !output.status.success() {
+        return Err(CoreError::Audio(format!(
+            "ffmpeg could not split chapter audio: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )));
+    }
+    std::fs::rename(&temporary, destination).map_err(|error| {
+        CoreError::Io(format!("cannot publish {}: {error}", destination.display()))
+    })?;
+    Ok(())
 }
 
 fn ranges(paragraphs: &[String], language: &str) -> Vec<SentenceRange> {
