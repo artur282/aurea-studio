@@ -8,6 +8,8 @@ $line = Select-String -Path "Cargo.toml" -Pattern '^version = "([^"]+)"' | Selec
 $version = $line.Matches[0].Groups[1].Value
 $setup = Get-ChildItem "dist\*-setup.exe" | Select-Object -First 1
 if (-not $setup) { throw "no installer in dist/" }
+$signature = Get-AuthenticodeSignature $setup.FullName
+Write-Host "Authenticode: $($signature.Status) $($signature.SignerCertificate.Subject)"
 
 $install = Start-Process -FilePath $setup.FullName -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-" -Wait -PassThru
 if ($install.ExitCode -ne 0) { throw "installer failed with exit code $($install.ExitCode)" }
