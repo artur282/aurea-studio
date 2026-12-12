@@ -16,6 +16,7 @@ use crate::downloads::{
     start_catalog, start_export, start_piper_install, start_voice_download, start_waveform,
     TaskHandle, TaskOutcome,
 };
+use crate::editor::{ChapterEditor, EditorEvent};
 use crate::model::UiModel;
 use crate::theme;
 
@@ -49,6 +50,9 @@ enum Tab {
 
 enum Action {
     Refresh,
+    EditText {
+        book_id: String,
+    },
     Import(PathBuf),
     InstallVoice(PathBuf),
     Convert {
@@ -98,6 +102,7 @@ struct StudioApp {
     export_android: bool,
     output_path: String,
     waveform: Option<(String, Waveform)>,
+    editor: ChapterEditor,
     settings: Settings,
     applied_theme: Theme,
     applied_dark: Option<bool>,
@@ -164,6 +169,7 @@ impl StudioApp {
             export_android: false,
             output_path,
             waveform: None,
+            editor: ChapterEditor::default(),
             settings,
             applied_theme: Theme::System,
             applied_dark: None,
@@ -177,6 +183,19 @@ impl StudioApp {
 
     fn apply(&mut self, action: Action) {
         match action {
+            Action::EditText { book_id } => {
+                let Some(book) = self
+                    .model
+                    .books
+                    .iter()
+                    .find(|book| book.id.as_str() == book_id)
+                    .cloned()
+                else {
+                    self.model.status = "Select a book first".to_owned();
+                    return;
+                };
+                self.editor.open(&self.model.workspace, &book);
+            }
             Action::Refresh => match self.model.refresh() {
                 Ok(()) => self.model.status = "Library refreshed".to_owned(),
                 Err(error) => self.model.status = error.to_string(),
@@ -710,6 +729,24 @@ impl StudioApp {
                     .color(p.muted)
                     .size(9.5),
             );
+        });
+        ui.add_space(12.0);
+
+        theme::card_frame(ui).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(theme::stamp("TEXT").color(p.terracotta));
+            ui.label(theme::display("Fix it before voicing it.", 24.0).color(p.ink));
+            ui.label(
+                theme::body(
+                    "Edit chapter titles and sentences; the imported source is never changed.",
+                )
+                .color(p.muted),
+            );
+            if ui.add(theme::ghost_button(p, "EDIT TEXT")).clicked() {
+                self.apply(Action::EditText {
+                    book_id: book.id.to_string(),
+                });
+            }
         });
         ui.add_space(12.0);
 
@@ -1279,5 +1316,63 @@ impl eframe::App for StudioApp {
                 Tab::Jobs => self.jobs(ui),
                 Tab::Settings => self.settings(ui),
             });
+        self.editor_window(ui.ctx());
+    }
+}
+
+impl StudioApp {
+    fn editor_window(&mut self, context: &egui::Context) {
+        if !self.editor.open {
+            return;
+        }
+        let Some(book_id) = self.editor.book_id().cloned() else {
+            self.editor.open = false;
+            return;
+        };
+        let Some(book) = self
+            .model
+            .books
+            .iter()
+            .find(|book| book.id == book_id)
+            .cloned()
+        else {
+            self.editor.open = false;
+            return;
+        };
+        let workspace = self.model.workspace.clone();
+        let mut open = self.editor.open;
+        let mut event = None;
+        egui::Window::new("EDIT TEXT")
+            .open(&mut open)
+            .default_size([940.0, 620.0])
+            .min_size([640.0, 420.0])
+            .resizable(true)
+            .show(context, |ui| {
+                event = self.editor.show(ui, &workspace, &book);
+            });
+        self.editor.open = open;
+        match event {
+            Some(EditorEvent::Saved) => {
+                self.model.status = "Text saved; unchanged chapters will be reused".to_owned();
+                if let Err(error) = self.model.refresh() {
+                    self.model.status = error.to_string();
+                }
+            }
+            Some(EditorEvent::Reconvert) => {
+                self.apply(Action::Convert {
+                    book_id: book.id.to_string(),
+                    voice: self
+                        .model
+                        .voices
+                        .get(self.voice_index)
+                        .map(|voice| voice.id.clone()),
+                    speed: self.speed,
+                    output_dir: self.settings.effective_output_dir(&self.model.workspace),
+                    keep_temp: self.settings.keep_temp,
+                    force: true,
+                });
+            }
+            None => {}
+        }
     }
 }

@@ -6,6 +6,7 @@
 mod app;
 mod convert;
 mod downloads;
+mod editor;
 mod model;
 pub mod theme;
 

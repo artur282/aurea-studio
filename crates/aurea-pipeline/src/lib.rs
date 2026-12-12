@@ -34,6 +34,7 @@ use aurea_tts::{
     Encoder, FfmpegEncoder, PiperSynthesizer, PiperVoice, VoiceInfo,
 };
 use serde_json::json;
+use sha2::{Digest, Sha256};
 
 /// On-disk locations the pipeline needs.
 #[derive(Debug, Clone)]
@@ -139,7 +140,11 @@ pub fn convert(
     });
 
     let job_dir = paths.temp_dir.join(job.id.as_str());
-    let chapters_dir = job_dir.join("chapters");
+    let chapters_dir = paths
+        .temp_dir
+        .join("chapter-cache")
+        .join(book.id.as_str())
+        .join(chapter_cache_key(&voice.id, request));
     std::fs::create_dir_all(&chapters_dir)?;
     let chapters = store.book_sentences(&book.id)?;
     if chapters.is_empty() {
@@ -149,7 +154,7 @@ pub fn convert(
             CoreError::InvalidInput("the book has no chapters to convert".to_owned()),
         );
     }
-    let previous = store.job_chapters(&job.id)?;
+    let previous = previous_chapters(store, &book.id, &voice.id, &output_dir, request, &job)?;
 
     let audios = match convert_chapters(
         store,
@@ -233,6 +238,38 @@ fn resolve_voice(
     }
 }
 
+fn previous_chapters(
+    store: &Store,
+    book_id: &Id,
+    voice_id: &str,
+    output_dir: &Path,
+    request: &ConvertRequest,
+    job: &Job,
+) -> Result<Vec<JobChapter>, CoreError> {
+    let current = store.job_chapters(&job.id)?;
+    if !current.is_empty() {
+        return Ok(current);
+    }
+    if !request.force {
+        return Ok(Vec::new());
+    }
+    let mut previous: Vec<Job> = store
+        .list_jobs_for_book(book_id)?
+        .into_iter()
+        .filter(|candidate| {
+            candidate.id != job.id
+                && candidate.voice_id == voice_id
+                && candidate.output_dir == output_dir
+                && candidate.status == JobStatus::Completed
+        })
+        .collect();
+    previous.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
+    match previous.first() {
+        Some(job) => store.job_chapters(&job.id),
+        None => Ok(Vec::new()),
+    }
+}
+
 fn open_job(
     store: &mut Store,
     book: &aurea_core::Book,
@@ -302,6 +339,10 @@ fn convert_chapters(
     let mut audios: Vec<Option<ChapterAudio>> = (0..total).map(|_| None).collect();
     let mut completed = 0_usize;
     let mut tasks = Vec::new();
+    let hashes: Vec<String> = chapters
+        .iter()
+        .map(|(chapter, sentences)| chapter_cache_hash(chapter, sentences, request))
+        .collect();
 
     for (position, (chapter, sentences)) in chapters.iter().enumerate() {
         let audio_path = chapters_dir.join(format!("chapter_{:05}.opus", chapter.index));
@@ -309,6 +350,7 @@ fn convert_chapters(
         let reusable = previous.iter().any(|chapter_state| {
             chapter_state.chapter_id == chapter.id
                 && chapter_state.status == JobStatus::Completed
+                && chapter_state.text_hash.as_deref() == Some(hashes[position].as_str())
                 && audio_path.is_file()
                 && marks_path.is_file()
         });
@@ -319,6 +361,14 @@ fn convert_chapters(
                     "invalid chapter marks {}: {error}",
                     marks_path.display()
                 ))
+            })?;
+            store.upsert_job_chapter(&JobChapter {
+                job_id: job.id.clone(),
+                chapter_id: chapter.id.clone(),
+                status: JobStatus::Completed,
+                audio_path: Some(audio_path),
+                duration_ms: Some(audio.duration_ms),
+                text_hash: Some(hashes[position].clone()),
             })?;
             audios[position] = Some(audio.clone());
             completed += 1;
@@ -411,6 +461,7 @@ fn convert_chapters(
                 status: JobStatus::Completed,
                 audio_path: Some(audio_path),
                 duration_ms: Some(audio.duration_ms),
+                text_hash: Some(hashes[position].clone()),
             })?;
             completed += 1;
             progress(Progress::Chapter {
@@ -429,6 +480,48 @@ fn convert_chapters(
     });
     scope_result?;
     Ok(audios.into_iter().flatten().collect())
+}
+
+fn chapter_cache_key(voice_id: &str, request: &ConvertRequest) -> String {
+    let bitrate = request
+        .bitrate
+        .as_deref()
+        .unwrap_or(aurea_tts::DEFAULT_OPUS_BITRATE);
+    let mut key = format!("{voice_id}-{:.3}-{bitrate}", request.speed);
+    key.retain(|character| {
+        character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.')
+    });
+    key
+}
+
+fn chapter_cache_hash(
+    chapter: &Chapter,
+    sentences: &[Sentence],
+    request: &ConvertRequest,
+) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(chapter.title.as_bytes());
+    hasher.update([0]);
+    hasher.update(request.speed.to_le_bytes());
+    hasher.update([0]);
+    hasher.update(
+        request
+            .bitrate
+            .as_deref()
+            .unwrap_or(aurea_tts::DEFAULT_OPUS_BITRATE)
+            .as_bytes(),
+    );
+    for sentence in sentences {
+        hasher.update([0]);
+        hasher.update(sentence.text.as_bytes());
+    }
+    let digest = hasher.finalize();
+    let mut output = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        use std::fmt::Write as _;
+        let _ = write!(output, "{byte:02x}");
+    }
+    output
 }
 
 fn piper_workers() -> usize {

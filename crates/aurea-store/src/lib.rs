@@ -13,7 +13,7 @@ use aurea_core::{
 };
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 
 /// A SQLite-backed library store.
 pub struct Store {
@@ -61,6 +61,9 @@ impl Store {
         if version >= SCHEMA_VERSION {
             return Ok(());
         }
+        let has_original_text = column_exists(&self.connection, "sentences", "original_text")?;
+        let has_original_title = column_exists(&self.connection, "chapters", "original_title")?;
+        let has_text_hash = column_exists(&self.connection, "job_chapters", "text_hash")?;
         let transaction = self
             .connection
             .transaction()
@@ -114,6 +117,21 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 "#,
             )
             .map_err(|error| storage("creating the schema", error))?;
+        if !has_original_text {
+            transaction
+                .execute_batch("ALTER TABLE sentences ADD COLUMN original_text TEXT;")
+                .map_err(|error| storage("adding the sentence override column", error))?;
+        }
+        if !has_original_title {
+            transaction
+                .execute_batch("ALTER TABLE chapters ADD COLUMN original_title TEXT;")
+                .map_err(|error| storage("adding the chapter title override column", error))?;
+        }
+        if !has_text_hash {
+            transaction
+                .execute_batch("ALTER TABLE job_chapters ADD COLUMN text_hash TEXT;")
+                .map_err(|error| storage("adding the chapter text hash", error))?;
+        }
         transaction
             .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))
             .map_err(|error| storage("recording the schema version", error))?;
@@ -277,6 +295,148 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
             result.push((chapter, sentences));
         }
         Ok(result)
+    }
+
+    /// Replaces one sentence and keeps its original text for a later restore.
+    /// Passing the original text clears the override.
+    pub fn update_sentence_text(&mut self, sentence_id: &Id, text: &str) -> Result<(), CoreError> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(CoreError::InvalidInput(
+                "a sentence cannot be empty".to_owned(),
+            ));
+        }
+        let (current, original): (String, Option<String>) = self
+            .connection
+            .query_row(
+                "SELECT text, original_text FROM sentences WHERE id = ?1",
+                params![sentence_id.as_str()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(|error| storage("reading a sentence", error))?
+            .ok_or_else(|| CoreError::NotFound(format!("sentence {sentence_id}")))?;
+        let original = original.unwrap_or(current);
+        let char_count = text.chars().count() as i64;
+        if text == original {
+            self.connection
+                .execute(
+                    "UPDATE sentences SET text = ?1, original_text = NULL, char_count = ?2 WHERE id = ?3",
+                    params![original, char_count, sentence_id.as_str()],
+                )
+                .map_err(|error| storage("restoring a sentence", error))?;
+        } else {
+            self.connection
+                .execute(
+                    "UPDATE sentences SET text = ?1, original_text = ?2, char_count = ?3 WHERE id = ?4",
+                    params![text, original, char_count, sentence_id.as_str()],
+                )
+                .map_err(|error| storage("updating a sentence", error))?;
+        }
+        Ok(())
+    }
+
+    /// Restores one sentence to its imported text.
+    pub fn restore_sentence_text(&mut self, sentence_id: &Id) -> Result<bool, CoreError> {
+        let updated = self
+            .connection
+            .execute(
+                "UPDATE sentences SET text = original_text, original_text = NULL, \
+                 char_count = length(original_text) WHERE id = ?1 AND original_text IS NOT NULL",
+                params![sentence_id.as_str()],
+            )
+            .map_err(|error| storage("restoring a sentence", error))?;
+        Ok(updated > 0)
+    }
+
+    /// Renames a chapter while preserving its imported title.
+    pub fn update_chapter_title(&mut self, chapter_id: &Id, title: &str) -> Result<(), CoreError> {
+        let title = title.trim();
+        if title.is_empty() {
+            return Err(CoreError::InvalidInput(
+                "a chapter title cannot be empty".to_owned(),
+            ));
+        }
+        let (current, original): (String, Option<String>) = self
+            .connection
+            .query_row(
+                "SELECT title, original_title FROM chapters WHERE id = ?1",
+                params![chapter_id.as_str()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(|error| storage("reading a chapter", error))?
+            .ok_or_else(|| CoreError::NotFound(format!("chapter {chapter_id}")))?;
+        let original = original.unwrap_or(current);
+        if title == original {
+            self.connection
+                .execute(
+                    "UPDATE chapters SET title = ?1, original_title = NULL WHERE id = ?2",
+                    params![original, chapter_id.as_str()],
+                )
+                .map_err(|error| storage("restoring a chapter title", error))?;
+        } else {
+            self.connection
+                .execute(
+                    "UPDATE chapters SET title = ?1, original_title = ?2 WHERE id = ?3",
+                    params![title, original, chapter_id.as_str()],
+                )
+                .map_err(|error| storage("updating a chapter title", error))?;
+        }
+        Ok(())
+    }
+
+    /// Reports whether one sentence has a text override.
+    pub fn sentence_is_edited(&self, sentence_id: &Id) -> Result<bool, CoreError> {
+        let edited: i64 = self
+            .connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sentences WHERE id = ?1 AND original_text IS NOT NULL)",
+                params![sentence_id.as_str()],
+                |row| row.get(0),
+            )
+            .map_err(|error| storage("reading the sentence edit state", error))?;
+        Ok(edited != 0)
+    }
+
+    /// Restores a chapter title and every edited sentence in one transaction.
+    pub fn restore_chapter_text(&mut self, chapter_id: &Id) -> Result<(), CoreError> {
+        let transaction = self
+            .connection
+            .transaction()
+            .map_err(|error| storage("starting a chapter restore", error))?;
+        transaction
+            .execute(
+                "UPDATE sentences SET text = original_text, original_text = NULL, \
+                 char_count = length(original_text) WHERE chapter_id = ?1 AND original_text IS NOT NULL",
+                params![chapter_id.as_str()],
+            )
+            .map_err(|error| storage("restoring chapter sentences", error))?;
+        transaction
+            .execute(
+                "UPDATE chapters SET title = original_title, original_title = NULL \
+                 WHERE id = ?1 AND original_title IS NOT NULL",
+                params![chapter_id.as_str()],
+            )
+            .map_err(|error| storage("restoring a chapter title", error))?;
+        transaction
+            .commit()
+            .map_err(|error| storage("committing a chapter restore", error))?;
+        Ok(())
+    }
+
+    /// Whether the chapter title or any sentence currently has an override.
+    pub fn chapter_is_edited(&self, chapter_id: &Id) -> Result<bool, CoreError> {
+        let edited: i64 = self
+            .connection
+            .query_row(
+                "SELECT (EXISTS(SELECT 1 FROM chapters WHERE id = ?1 AND original_title IS NOT NULL)) \
+                 OR (EXISTS(SELECT 1 FROM sentences WHERE chapter_id = ?1 AND original_text IS NOT NULL))",
+                params![chapter_id.as_str()],
+                |row| row.get(0),
+            )
+            .map_err(|error| storage("reading the chapter edit state", error))?;
+        Ok(edited != 0)
     }
 
     pub fn delete_book(&mut self, id: &Id) -> Result<bool, CoreError> {
@@ -493,16 +653,18 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     pub fn upsert_job_chapter(&mut self, chapter: &JobChapter) -> Result<(), CoreError> {
         self.connection
             .execute(
-                "INSERT INTO job_chapters (job_id, chapter_id, status, audio_path, duration_ms)
-                 VALUES (?1, ?2, ?3, ?4, ?5)
+                "INSERT INTO job_chapters (job_id, chapter_id, status, audio_path, duration_ms, text_hash)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
                  ON CONFLICT(job_id, chapter_id) DO UPDATE SET
-                   status = excluded.status, audio_path = excluded.audio_path, duration_ms = excluded.duration_ms",
+                   status = excluded.status, audio_path = excluded.audio_path, duration_ms = excluded.duration_ms,
+                   text_hash = excluded.text_hash",
                 params![
                     chapter.job_id.as_str(),
                     chapter.chapter_id.as_str(),
                     chapter.status.as_str(),
                     chapter.audio_path.as_ref().map(|path| path_to_string(path)),
                     chapter.duration_ms,
+                    chapter.text_hash,
                 ],
             )
             .map_err(|error| storage("saving a job chapter", error))?;
@@ -513,7 +675,7 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
         let mut statement = self
             .connection
             .prepare(
-                r#"SELECT jc.job_id, jc.chapter_id, jc.status, jc.audio_path, jc.duration_ms
+                r#"SELECT jc.job_id, jc.chapter_id, jc.status, jc.audio_path, jc.duration_ms, jc.text_hash
                    FROM job_chapters jc
                    JOIN chapters c ON c.id = jc.chapter_id
                    WHERE jc.job_id = ?1 ORDER BY c."index""#,
@@ -572,6 +734,21 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
             .map_err(|error| storage("writing a setting", error))?;
         Ok(())
     }
+}
+
+fn column_exists(connection: &Connection, table: &str, column: &str) -> Result<bool, CoreError> {
+    let mut statement = connection
+        .prepare(&format!("PRAGMA table_info({table})"))
+        .map_err(|error| storage("reading the table columns", error))?;
+    let columns = statement
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(|error| storage("listing the table columns", error))?;
+    for name in columns {
+        if name.map_err(|error| storage("reading a column name", error))? == column {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn storage(context: &str, error: impl Display) -> CoreError {
@@ -676,6 +853,7 @@ fn job_chapter_from_row(row: &Row<'_>) -> rusqlite::Result<JobChapter> {
         status: status_from_row(row, 2)?,
         audio_path: optional_path(row, 3)?,
         duration_ms: row.get(4)?,
+        text_hash: row.get(5)?,
     })
 }
 
@@ -732,7 +910,42 @@ mod tests {
             .connection
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 1);
+        assert_eq!(version, 2);
+    }
+
+    #[test]
+    fn edits_and_restores_chapter_text() {
+        let mut store = Store::open_in_memory().unwrap();
+        let book = sample_book("book-1", "hash-1");
+        store.insert_book(&book, &sample_chapters(), "es").unwrap();
+        let chapter = store.chapters(&book.id).unwrap().remove(0);
+        let sentence = store.sentences(&chapter.id).unwrap().remove(0);
+
+        store
+            .update_sentence_text(&sentence.id, "  Texto corregido.  ")
+            .unwrap();
+        let edited = store.sentences(&chapter.id).unwrap();
+        assert_eq!(edited[0].text, "Texto corregido.");
+        assert_eq!(
+            edited[0].char_count,
+            "Texto corregido.".chars().count() as u32
+        );
+        assert!(store.chapter_is_edited(&chapter.id).unwrap());
+        assert!(store.sentence_is_edited(&sentence.id).unwrap());
+
+        store
+            .update_chapter_title(&chapter.id, "Capítulo corregido")
+            .unwrap();
+        assert_eq!(
+            store.chapters(&book.id).unwrap()[0].title,
+            "Capítulo corregido"
+        );
+
+        store.restore_chapter_text(&chapter.id).unwrap();
+        assert_eq!(store.sentences(&chapter.id).unwrap()[0].text, sentence.text);
+        assert_eq!(store.chapters(&book.id).unwrap()[0].title, chapter.title);
+        assert!(!store.chapter_is_edited(&chapter.id).unwrap());
+        assert!(!store.sentence_is_edited(&sentence.id).unwrap());
     }
 
     #[test]
@@ -872,6 +1085,7 @@ mod tests {
                     status: JobStatus::Completed,
                     audio_path: Some(PathBuf::from(format!("{}.opus", chapter.index))),
                     duration_ms: Some(1_000),
+                    text_hash: Some("hash".to_owned()),
                 })
                 .unwrap();
         }

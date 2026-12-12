@@ -105,4 +105,6 @@ pub struct JobChapter {
     pub status: crate::job::JobStatus,
     pub audio_path: Option<PathBuf>,
     pub duration_ms: Option<i64>,
+    /// Hash of the effective chapter title and sentence text used for the audio.
+    pub text_hash: Option<String>,
 }

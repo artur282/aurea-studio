@@ -78,6 +78,7 @@ fn fake_tools(directory: &Path) -> PathBuf {
         &piper,
         r#"#!/usr/bin/env bash
 if [ "$1" = "--version" ]; then echo "piper 1.2.3"; exit 0; fi
+printf '%s\n' "$*" >> "$(dirname "$0")/piper.log"
 out=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -159,6 +160,98 @@ fn cli(data_dir: &Path, bin: &Path, args: &[&str]) -> Run {
 fn json_of(text: &str) -> serde_json::Value {
     serde_json::from_str(text.trim())
         .unwrap_or_else(|error| panic!("invalid JSON: {error}: {text}"))
+}
+
+#[test]
+fn edits_reuse_unchanged_chapters_when_reconverting() {
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = directory.path().join("data");
+    let bin = fake_tools(directory.path());
+    let voice = make_voice(directory.path());
+    let epub = Fixture::write(directory.path());
+
+    let imported = cli(
+        &data_dir,
+        &bin,
+        &["import", epub.to_str().unwrap(), "--json"],
+    );
+    assert_eq!(imported.code, 0, "stderr: {}", imported.stderr);
+    let book_id = json_of(&imported.stdout)["book_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let installed = cli(
+        &data_dir,
+        &bin,
+        &["voices", "install", voice.to_str().unwrap(), "--json"],
+    );
+    assert_eq!(installed.code, 0, "stderr: {}", installed.stderr);
+
+    let first = cli(
+        &data_dir,
+        &bin,
+        &[
+            "convert",
+            &book_id,
+            "--voice",
+            "es_ES-sharvard-medium",
+            "--json",
+        ],
+    );
+    assert_eq!(first.code, 0, "stderr: {}", first.stderr);
+    let log = bin.join("piper.log");
+    let initial = std::fs::read_to_string(&log).unwrap().lines().count();
+    assert_eq!(initial, 5, "the fixture has five sentences");
+
+    {
+        let connection = rusqlite::Connection::open(data_dir.join("library.db")).unwrap();
+        connection
+            .execute(
+                "UPDATE sentences SET original_text = text, text = 'Frase editada.', char_count = 13
+                 WHERE id = (SELECT s.id FROM sentences s JOIN chapters c ON c.id = s.chapter_id
+                             WHERE c.book_id = ?1 AND s.text = 'Primera frase.')",
+                rusqlite::params![book_id],
+            )
+            .unwrap();
+    }
+
+    let second = cli(
+        &data_dir,
+        &bin,
+        &[
+            "convert",
+            &book_id,
+            "--voice",
+            "es_ES-sharvard-medium",
+            "--force",
+            "--json",
+        ],
+    );
+    assert_eq!(second.code, 0, "stderr: {}", second.stderr);
+    assert!(second.stdout.contains("\"status\":\"completed\""));
+    let after = std::fs::read_to_string(&log).unwrap().lines().count();
+    assert_eq!(
+        after - initial,
+        3,
+        "only the edited chapter (three sentences) should be re-synthesized"
+    );
+
+    let output = json_of(&second.stdout)["output_dir"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let marks =
+        json_of(&std::fs::read_to_string(Path::new(&output).join("book.marks.json")).unwrap());
+    assert!(marks["chapters"][0]["sentences"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|sentence| sentence["text"] == "Frase editada."));
+    assert!(marks["chapters"][1]["sentences"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|sentence| sentence["text"] == "Tercera frase."));
 }
 
 #[test]
