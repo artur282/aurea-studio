@@ -8,7 +8,7 @@ Prepara tus audiolibros en el escritorio, con voces locales y sin nube, y pásal
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Status: M1–M8](https://img.shields.io/badge/status-M1%E2%80%93M8%20%C2%B7%20v1.3-brightgreen)](ROADMAP.md)
 
-> **Status: M1–M8 complete on Linux, macOS and Windows (v1.4.1), with post-v1 OCR, batch conversion, update checks and waveform previews.** EPUB and text-PDF import, scanned-PDF OCR (optional Poppler + Tesseract), the SQLite library, app-managed Piper and voice downloads, the Piper/FFmpeg pipeline, sentence marks, resumable conversion, batch conversion, an explicit update check, a peak waveform preview, a desktop workshop (egui/eframe) with settings and export, an MCP stdio server and Debian/AppImage/tarball packaging all work and are covered by tests. Real end-to-end: the app downloaded Piper 1.2.0 and a Spanish voice, imported EPUB, text-PDF and scanned-PDF books, converted them and produced valid Ogg/Opus files plus per-sentence marks. GPUI was rejected after the G4 probe (ADR 0004). The CI also builds unsigned macOS (Intel and Apple Silicon) and Windows binaries with native keyrings and app-managed Piper (ADR 0011).
+> **Status: M1–M8 complete on Linux, macOS and Windows (v1.4.2), with post-v1 OCR, batch conversion, update checks and waveform previews.** EPUB and text-PDF import, scanned-PDF OCR (optional Poppler + Tesseract), the SQLite library, app-managed Piper and voice downloads, the Piper/FFmpeg pipeline, sentence marks, resumable conversion, batch conversion, an explicit update check, a peak waveform preview, a desktop workshop (egui/eframe) with settings and export, an MCP stdio server and Debian/AppImage/tarball packaging all work and are covered by tests. Real end-to-end: the app downloaded Piper 1.2.0 and a Spanish voice, imported EPUB, text-PDF and scanned-PDF books, converted them and produced valid Ogg/Opus files plus per-sentence marks. GPUI was rejected after the G4 probe (ADR 0004). The CI also builds unsigned macOS (Intel and Apple Silicon) and Windows binaries with native keyrings and app-managed Piper (ADR 0011).
 
 ## Why Aurea Studio
 
@@ -81,23 +81,23 @@ Download the artifacts from the [latest release](https://github.com/artur282/aur
 **Linux**
 
     # Debian/Ubuntu
-    sudo apt install ./aurea-studio_1.4.1_amd64.deb
+    sudo apt install ./aurea-studio_1.4.2_amd64.deb
 
     # AppImage (no installation)
-    chmod +x aurea-studio-1.4.1-x86_64.AppImage
-    ./aurea-studio-1.4.1-x86_64.AppImage
+    chmod +x aurea-studio-1.4.2-x86_64.AppImage
+    ./aurea-studio-1.4.2-x86_64.AppImage
 
     # Portable tarball
-    tar -xzf aurea-studio-v1.4.1-x86_64-unknown-linux-gnu.tar.gz
+    tar -xzf aurea-studio-v1.4.2-x86_64-unknown-linux-gnu.tar.gz
 
 **macOS** (unsigned; Intel and Apple Silicon)
 
-    tar -xzf aurea-studio-v1.4.1-x86_64-apple-darwin.tar.gz
+    tar -xzf aurea-studio-v1.4.2-x86_64-apple-darwin.tar.gz
     ./aurea-studio ui
 
 **Windows** (unsigned)
 
-    Expand-Archive aurea-studio-v1.4.1-x86_64-pc-windows-msvc.zip
+    Expand-Archive aurea-studio-v1.4.2-x86_64-pc-windows-msvc.zip
     .\aurea-studio.exe ui
 
 FFmpeg is a system dependency on every platform. Piper and the voices are downloaded from inside the app (Voices tab, or `piper install` / `voices download`). The Linux artifacts are built on Ubuntu 24.04; the macOS and Windows binaries are built on GitHub runners. There is no auto-update.
