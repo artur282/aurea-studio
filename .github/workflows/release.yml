@@ -36,7 +36,7 @@ jobs:
         env:
           APPIMAGETOOL: ${{ runner.temp }}/appimagetool
         run: ./scripts/package.sh "${{ github.ref_name }}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: aurea-studio-dist
           path: dist/*
@@ -101,7 +101,7 @@ jobs:
           New-Item -ItemType Directory -Force dist/package | Out-Null
           Copy-Item target/release/aurea-studio.exe dist/package/
           Compress-Archive -Path dist/package/aurea-studio.exe -DestinationPath "dist/aurea-studio-v$version-${{ matrix.target }}.zip"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: aurea-studio-${{ matrix.target }}
           path: dist/*
