@@ -1,6 +1,6 @@
 # Aurea Studio roadmap
 
-**Status: M1–M8 complete on Linux, macOS and Windows (v1.7.1).** EPUB and text-PDF import, the SQLite library, app-managed Piper and voice downloads, the Piper/FFmpeg pipeline, sentence marks, resumable conversion, an egui/eframe desktop workshop with settings and export, an MCP stdio server, OS-keyring provider keys and Debian/AppImage/tarball packaging are implemented and covered by tests.
+**Status: M1–M8 complete on Linux, macOS and Windows (v1.8.0).** EPUB and text-PDF import, the SQLite library, app-managed Piper and voice downloads, the Piper/FFmpeg pipeline, sentence marks, resumable conversion, an egui/eframe desktop workshop with settings and export, an MCP stdio server, OS-keyring provider keys and Debian/AppImage/tarball packaging are implemented and covered by tests.
 
 ## Now
 
@@ -26,6 +26,7 @@
 - [x] Post-v1: desktop export of Áurea camelCase sidecars with chapter-relative times and UTF-16 offsets (ADR 0013).
 - [x] Post-v1: native macOS `.app`/`.dmg` and Windows Inno Setup installer, unsigned by default with optional Developer ID/notarization and Authenticode (issue #21; ADR 0014).
 - [x] Post-v1: bundled public-domain `es_ES-carlfm-x_low` voice, verified at packaging time and installed on first start (issue #22; ADR 0015).
+- [x] Post-v1: parallel Piper chapter synthesis with `AUREA_PIPER_JOBS` (1–8, default `min(4, CPU cores)`); ordered assembly and marks are unchanged (issue #26).
 - [x] Post-v1: desktop shell redesigned with the Áurea Papel tokens, bundled OFL fonts, hard shadows and card/pill components (issue #23; ADR 0016).
 
 ## Next
