@@ -1,6 +1,6 @@
 # Aurea Studio roadmap
 
-**Status: M1–M8 complete on Linux, macOS and Windows (v1.4.2).** EPUB and text-PDF import, the SQLite library, app-managed Piper and voice downloads, the Piper/FFmpeg pipeline, sentence marks, resumable conversion, an egui/eframe desktop workshop with settings and export, an MCP stdio server, OS-keyring provider keys and Debian/AppImage/tarball packaging are implemented and covered by tests.
+**Status: M1–M8 complete on Linux, macOS and Windows (v1.5.0).** EPUB and text-PDF import, the SQLite library, app-managed Piper and voice downloads, the Piper/FFmpeg pipeline, sentence marks, resumable conversion, an egui/eframe desktop workshop with settings and export, an MCP stdio server, OS-keyring provider keys and Debian/AppImage/tarball packaging are implemented and covered by tests.
 
 ## Now
 
@@ -24,6 +24,7 @@
 - [x] Post-v1: unsigned macOS (Intel and Apple Silicon) and Windows binaries, native keyrings, cross-platform Piper assets and CI compile checks (ADR 0011).
 - [x] Post-v1: FFmpeg packaging decision: keep it external and allow `AUREA_FFMPEG` overrides instead of bundling GPL builds (ADR 0012).
 - [x] Post-v1: desktop export of Áurea camelCase sidecars with chapter-relative times and UTF-16 offsets (ADR 0013).
+- [x] Post-v1: native macOS `.app`/`.dmg` and Windows Inno Setup installer, unsigned by default with optional Developer ID/notarization and Authenticode (issue #21; ADR 0014).
 
 ## Next
 
@@ -33,7 +34,7 @@
 
 - The release artifacts target Ubuntu 24.04 (the CI runner glibc floor); older distributions need a source build.
 - FFmpeg remains a system dependency; a static build can be selected with `AUREA_FFMPEG`.
-- macOS and Windows binaries are unsigned and have no native installer or notarization.
+- macOS and Windows installers are unsigned unless the signing secrets are configured; Gatekeeper/SmartScreen warnings remain in the unsigned build.
 - The update check is manual and report-only; there is no automatic download or installation.
 - MCP `convert_book` blocks the stdio server while it runs; acceptable for a local single-user server in v1.
 - PDF imports the text layer; OCR covers PDFs with no text layer at all. Mixed PDFs keep their text pages and skip image-only pages. Complex layouts may need manual chapter review.
@@ -42,7 +43,7 @@
 
 ## Later
 
-- [ ] Signed macOS/Windows installers and bundled Piper voices.
+- [ ] Configure Developer ID/notarization and Authenticode certificates; bundle Piper voices.
 
 ## Out of scope for v1
 

@@ -8,7 +8,7 @@ Prepara tus audiolibros en el escritorio, con voces locales y sin nube, y pásal
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Status: M1–M8](https://img.shields.io/badge/status-M1%E2%80%93M8%20%C2%B7%20v1.3-brightgreen)](ROADMAP.md)
 
-> **Status: M1–M8 complete on Linux, macOS and Windows (v1.4.2), with post-v1 OCR, batch conversion, update checks and waveform previews.** EPUB and text-PDF import, scanned-PDF OCR (optional Poppler + Tesseract), the SQLite library, app-managed Piper and voice downloads, the Piper/FFmpeg pipeline, sentence marks, resumable conversion, batch conversion, an explicit update check, a peak waveform preview, a desktop workshop (egui/eframe) with settings and export, an MCP stdio server and Debian/AppImage/tarball packaging all work and are covered by tests. Real end-to-end: the app downloaded Piper 1.2.0 and a Spanish voice, imported EPUB, text-PDF and scanned-PDF books, converted them and produced valid Ogg/Opus files plus per-sentence marks. GPUI was rejected after the G4 probe (ADR 0004). The CI also builds unsigned macOS (Intel and Apple Silicon) and Windows binaries with native keyrings and app-managed Piper (ADR 0011).
+> **Status: M1–M8 complete on Linux, macOS and Windows (v1.5.0), with post-v1 OCR, batch conversion, update checks and waveform previews.** EPUB and text-PDF import, scanned-PDF OCR (optional Poppler + Tesseract), the SQLite library, app-managed Piper and voice downloads, the Piper/FFmpeg pipeline, sentence marks, resumable conversion, batch conversion, an explicit update check, a peak waveform preview, a desktop workshop (egui/eframe) with settings and export, an MCP stdio server and Debian/AppImage/tarball packaging all work and are covered by tests. Real end-to-end: the app downloaded Piper 1.2.0 and a Spanish voice, imported EPUB, text-PDF and scanned-PDF books, converted them and produced valid Ogg/Opus files plus per-sentence marks. GPUI was rejected after the G4 probe (ADR 0004). The CI also builds unsigned macOS (Intel and Apple Silicon) and Windows binaries with native keyrings and app-managed Piper (ADR 0011).
 
 ## Why Aurea Studio
 
@@ -92,12 +92,22 @@ Download the artifacts from the [latest release](https://github.com/artur282/aur
 
 **macOS** (unsigned; Intel and Apple Silicon)
 
-    tar -xzf aurea-studio-v1.4.2-x86_64-apple-darwin.tar.gz
+    # Recommended: DMG, drag Aurea Studio.app to Applications
+    open aurea-studio-v1.5.0-aarch64-apple-darwin.dmg      # Apple Silicon
+    open aurea-studio-v1.5.0-x86_64-apple-darwin.dmg       # Intel
+
+    # The first launch needs right-click > Open because the app is unsigned.
+    # Portable alternative:
+    tar -xzf aurea-studio-v1.5.0-x86_64-apple-darwin.tar.gz
     ./aurea-studio ui
 
 **Windows** (unsigned)
 
-    Expand-Archive aurea-studio-v1.4.2-x86_64-pc-windows-msvc.zip
+    # Installer: Start Menu entry, optional desktop shortcut and uninstaller
+    .\aurea-studio-1.5.0-x86_64-pc-windows-msvc-setup.exe
+
+    # Portable alternative
+    Expand-Archive aurea-studio-v1.5.0-x86_64-pc-windows-msvc.zip
     .\aurea-studio.exe ui
 
 FFmpeg is a system dependency on every platform. Piper and the voices are downloaded from inside the app (Voices tab, or `piper install` / `voices download`). The Linux artifacts are built on Ubuntu 24.04; the macOS and Windows binaries are built on GitHub runners. There is no auto-update.
@@ -211,7 +221,7 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the issue-first workflow and commit
 - Real Piper synthesis and PDF conversion are verified end to end with Piper 1.2.0 and `es_ES-carlfm-x_low`.
 - OCR requires Poppler and Tesseract on `PATH`; a PDF with no text layer fails with exit code 5 and an install hint when they are missing. OCR runs only when the whole PDF lacks a text layer; mixed PDFs keep their text pages and do not OCR image-only pages yet. Long OCR imports are synchronous and have no progress bar.
 - The desktop export writes Áurea camelCase sidecars and per-chapter audio with `--android-sidecars`, including chapter-relative times and UTF-16 offsets (ADR 0013). Áurea v1.5.5 imports the resulting zip as a ready book, verified on the AVD.
-- macOS and Windows binaries are unsigned and have no native installer, notarization or auto-update. Gatekeeper/SmartScreen warnings are expected (ADR 0011).
+- The macOS DMG and Windows installer are unsigned by default, so Gatekeeper/SmartScreen warn. Developer ID signing/notarization and Windows Authenticode run when the repository secrets are configured (ADR 0014). There is no auto-update.
 - FFmpeg is not bundled; a static build can be selected with `AUREA_FFMPEG` (ADR 0012).
 - The provider catalog is a starting point, not a live model registry. AI keys use the native keyring: kernel keyutils, macOS Keychain or Windows Credential Manager.
 

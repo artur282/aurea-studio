@@ -388,8 +388,8 @@ CI: `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, CLI/MCP tests
 ## 12. Packaging and distribution
 
 - Linux: AppImage + deb (Tauri not used; cargo build + packaging script).
-- macOS: unsigned tar.gz for Intel and Apple Silicon; signing/notarization later (ADR 0011).
-- Windows: unsigned zip; signing/installer later (ADR 0011).
+- macOS: unsigned `.app` in a `.dmg` for Intel and Apple Silicon; optional Developer ID/notarization (ADR 0011, ADR 0014).
+- Windows: unsigned Inno Setup installer and portable zip; optional Authenticode (ADR 0011, ADR 0014).
 - GitHub Releases with checksums and SBOM.
 - No auto-update in v1; document manual upgrade.
 - Runtime dependencies: Piper voices (download/manual), FFmpeg (system or bundled later).
