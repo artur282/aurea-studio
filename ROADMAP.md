@@ -30,6 +30,7 @@
 - [x] Post-v1: desktop shell redesigned with the Áurea Papel tokens, bundled OFL fonts, hard shadows and card/pill components (issue #23; ADR 0016).
 - [x] Post-v1: chapter/sentence editor with non-destructive overrides, restore, persistent chapter cache and incremental re-render (issue #27; ADR 0017).
 - [x] Post-v1: compact Papel UX, conditional actions, readable sliders/buttons and clearer voice/job controls (issue #28; ADR 0018).
+- [x] Post-v1: shared Áurea app icon in the window, desktop entry, macOS bundle and Windows installer (issue #29; ADR 0019).
 
 ## Next
 
