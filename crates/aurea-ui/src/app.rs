@@ -20,13 +20,24 @@ use crate::editor::{ChapterEditor, EditorEvent};
 use crate::model::UiModel;
 use crate::theme;
 
+const APP_ICON_RGBA: &[u8] = include_bytes!("../assets/icon-256.rgba");
+
+fn app_icon() -> egui::IconData {
+    egui::IconData {
+        rgba: APP_ICON_RGBA.to_vec(),
+        width: 256,
+        height: 256,
+    }
+}
+
 /// Opens the desktop window. Blocks until the window closes.
 pub fn run(workspace: Workspace) -> Result<(), CoreError> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1000.0, 660.0])
             .with_min_inner_size([780.0, 520.0])
-            .with_title("Aurea Studio"),
+            .with_title("Aurea Studio")
+            .with_icon(app_icon()),
         ..Default::default()
     };
     eframe::run_native(
@@ -106,6 +117,7 @@ struct StudioApp {
     applied_theme: Theme,
     applied_dark: Option<bool>,
     applied_scale: f32,
+    icon_sent: bool,
 }
 
 fn open_path(path: &std::path::Path) -> std::io::Result<()> {
@@ -172,6 +184,7 @@ impl StudioApp {
             applied_theme: Theme::System,
             applied_dark: None,
             applied_scale: 1.0,
+            icon_sent: false,
             catalog: None,
             catalog_task: None,
             catalog_search: String::new(),
@@ -1303,6 +1316,13 @@ impl StudioApp {
 
 impl eframe::App for StudioApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        if !self.icon_sent {
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::Icon(Some(std::sync::Arc::new(
+                    app_icon(),
+                ))));
+            self.icon_sent = true;
+        }
         self.apply_appearance(ui.ctx());
         self.poll_conversion(ui.ctx());
         self.poll_tasks(ui.ctx());

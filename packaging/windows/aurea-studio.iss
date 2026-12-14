@@ -36,7 +36,7 @@ SolidCompression=yes
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-UninstallDisplayIcon={app}\aurea-studio.exe
+UninstallDisplayIcon={app}\aurea-studio.ico
 LicenseFile=..\\..\\LICENSE
 
 [Languages]
@@ -48,11 +48,12 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 
 [Files]
 Source: "{#MySourceExe}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#MyIcon}"; DestDir: "{app}"; DestName: "aurea-studio.ico"; Flags: ignoreversion
 Source: "{#MyVoicesDir}\*"; DestDir: "{app}\voices"; Flags: recursesubdirs createallsubdirs ignoreversion
 
 [Icons]
-Name: "{group}\Aurea Studio"; Filename: "{app}\aurea-studio.exe"
-Name: "{autodesktop}\Aurea Studio"; Filename: "{app}\aurea-studio.exe"; Tasks: desktopicon
+Name: "{group}\Aurea Studio"; Filename: "{app}\aurea-studio.exe"; IconFilename: "{app}\aurea-studio.ico"
+Name: "{autodesktop}\Aurea Studio"; Filename: "{app}\aurea-studio.exe"; IconFilename: "{app}\aurea-studio.ico"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\aurea-studio.exe"; Description: "Launch Aurea Studio"; Flags: nowait postinstall skipifsilent

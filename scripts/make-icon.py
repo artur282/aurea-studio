@@ -1,26 +1,48 @@
+#!/usr/bin/env python3
+"""Generate the Aurea Studio desktop icon set from the Aurea logo."""
+
+from pathlib import Path
 from PIL import Image, ImageDraw
 
-size = 256
-image = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-draw = ImageDraw.Draw(image)
-draw.rounded_rectangle((0, 0, size - 1, size - 1), radius=56, fill=(17, 24, 39, 255))
-draw.polygon(
-    [(56, 66), (84, 60), (120, 72), (120, 190), (84, 178), (56, 186)],
-    fill=(249, 250, 251, 255),
+ROOT = Path(__file__).resolve().parent.parent
+SOURCE = ROOT / "packaging" / "icon-source.png"
+SIZE = 1024
+BACKGROUND = (29, 25, 21, 255)
+BORDER = (138, 106, 0, 255)
+
+source = Image.open(SOURCE).convert("RGBA")
+# The source includes a faint decorative ring; keep only the solid artwork.
+alpha = source.getchannel("A").point(lambda value: 255 if value >= 160 else 0)
+bbox = alpha.getbbox()
+if bbox is None:
+    raise SystemExit("icon-source.png has no visible artwork")
+art = source.crop(bbox)
+
+canvas = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
+draw = ImageDraw.Draw(canvas)
+radius = round(SIZE * 0.22)
+draw.rounded_rectangle((0, 0, SIZE - 1, SIZE - 1), radius=radius, fill=BACKGROUND)
+draw.rounded_rectangle(
+    (0, 0, SIZE - 1, SIZE - 1), radius=radius, outline=BORDER, width=6
 )
-draw.polygon(
-    [(136, 70), (172, 58), (200, 64), (200, 186), (172, 178), (136, 190)],
-    fill=(229, 231, 235, 255),
-)
-draw.rectangle((124, 66, 132, 190), fill=(156, 163, 175, 255))
-for x, top, bottom in [
-    (92, 108, 148),
-    (112, 96, 160),
-    (152, 104, 152),
-    (172, 116, 140),
-]:
-    draw.rounded_rectangle(
-        (x - 5, top, x + 5, bottom), radius=5, fill=(245, 158, 11, 255)
+
+art_width = round(SIZE * 0.78)
+art_height = round(art.height * art_width / art.width)
+art = art.resize((art_width, art_height), Image.LANCZOS)
+canvas.alpha_composite(art, ((SIZE - art_width) // 2, (SIZE - art_height) // 2))
+
+packaging = ROOT / "packaging"
+canvas.save(packaging / "aurea-studio.png")
+for size in (512, 256):
+    canvas.resize((size, size), Image.LANCZOS).save(
+        packaging / f"aurea-studio-{size}.png"
     )
-image.save("packaging/aurea-studio.png")
-print("wrote packaging/aurea-studio.png")
+canvas.save(
+    packaging / "aurea-studio.ico",
+    sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
+)
+icon_rgba = ROOT / "crates" / "aurea-ui" / "assets" / "icon-256.rgba"
+icon_rgba.parent.mkdir(parents=True, exist_ok=True)
+canvas.resize((256, 256), Image.LANCZOS).tobytes()
+icon_rgba.write_bytes(canvas.resize((256, 256), Image.LANCZOS).tobytes())
+print("wrote packaging/aurea-studio.png, .ico, 512/256 png and icon-256.rgba")
