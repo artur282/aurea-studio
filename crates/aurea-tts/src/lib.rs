@@ -6,14 +6,17 @@
 
 mod convert;
 mod encode;
+mod mix;
 mod synthesize;
 mod voice;
 mod wav;
 
 pub use convert::{
-    assemble_marks, convert_chapter, write_marks, ChapterAudio, ConvertOptions, SentenceAudio,
+    assemble_marks, convert_chapter, convert_chapter_with, write_marks, ChapterAudio,
+    ConvertOptions, SentenceAudio, SentenceInput,
 };
 pub use encode::{Encoder, FfmpegEncoder, DEFAULT_OPUS_BITRATE};
+pub use mix::mix_background;
 pub use synthesize::{PiperSynthesizer, Synthesizer};
 pub use voice::{
     inspect_voice, install_voice, list_voices, parse_voice_name, PiperVoice, VoiceInfo,

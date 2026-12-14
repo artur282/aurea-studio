@@ -12,6 +12,19 @@ pub trait Synthesizer {
     /// Synthesizes `text` into `output_wav`. `speed` is a multiplier: 2.0 is
     /// twice as fast.
     fn synthesize(&self, text: &str, output_wav: &Path, speed: f32) -> Result<(), CoreError>;
+
+    /// Synthesizes `text` with an optional voice override. Implementors that
+    /// only know one voice keep using it and ignore the override.
+    fn synthesize_for(
+        &self,
+        voice: Option<&str>,
+        text: &str,
+        output_wav: &Path,
+        speed: f32,
+    ) -> Result<(), CoreError> {
+        let _ = voice;
+        self.synthesize(text, output_wav, speed)
+    }
 }
 
 /// Piper-backed synthesizer that runs the `piper` binary as a subprocess.

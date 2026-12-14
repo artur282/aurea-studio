@@ -27,6 +27,27 @@ pub struct ChapterAudio {
     pub sentences: Vec<SentenceAudio>,
 }
 
+/// One sentence to synthesize: visible text, spoken text after pronunciation
+/// rewrites, and an optional voice override.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SentenceInput {
+    pub text: String,
+    pub spoken: String,
+    pub voice: Option<String>,
+}
+
+impl SentenceInput {
+    pub fn new(text: impl Into<String>) -> Self {
+        let text = text.into();
+        let spoken = text.clone();
+        Self {
+            text,
+            spoken,
+            voice: None,
+        }
+    }
+}
+
 /// Options for one chapter conversion.
 #[derive(Debug, Clone)]
 pub struct ConvertOptions {
@@ -63,7 +84,36 @@ pub fn convert_chapter(
     output_opus: &Path,
     options: &ConvertOptions,
 ) -> Result<ChapterAudio, CoreError> {
-    if sentences.is_empty() {
+    let inputs: Vec<SentenceInput> = sentences
+        .iter()
+        .map(|sentence| SentenceInput::new(sentence.clone()))
+        .collect();
+    convert_chapter_with(
+        synthesizer,
+        encoder,
+        chapter_index,
+        title,
+        &inputs,
+        work_dir,
+        output_opus,
+        options,
+    )
+}
+
+/// Synthesizes and encodes one chapter with per-sentence spoken text and
+/// optional per-sentence voice overrides. Marks keep the visible text.
+#[allow(clippy::too_many_arguments)]
+pub fn convert_chapter_with(
+    synthesizer: &dyn Synthesizer,
+    encoder: &dyn Encoder,
+    chapter_index: u32,
+    title: &str,
+    inputs: &[SentenceInput],
+    work_dir: &Path,
+    output_opus: &Path,
+    options: &ConvertOptions,
+) -> Result<ChapterAudio, CoreError> {
+    if inputs.is_empty() {
         return Err(CoreError::InvalidInput(
             "no sentences to convert".to_owned(),
         ));
@@ -80,15 +130,17 @@ pub fn convert_chapter(
         result
     };
 
-    let mut wavs = Vec::with_capacity(sentences.len());
-    let mut marks = Vec::with_capacity(sentences.len());
+    let mut wavs = Vec::with_capacity(inputs.len());
+    let mut marks = Vec::with_capacity(inputs.len());
     let mut cursor = 0_i64;
-    for (index, sentence) in sentences.iter().enumerate() {
+    for (index, input) in inputs.iter().enumerate() {
         if is_cancelled(options.cancel.as_ref()) {
             return finish(Err(CoreError::Cancelled));
         }
         let wav = work_dir.join(format!("sentence_{index:05}.wav"));
-        if let Err(error) = synthesizer.synthesize(sentence, &wav, options.speed) {
+        if let Err(error) =
+            synthesizer.synthesize_for(input.voice.as_deref(), &input.spoken, &wav, options.speed)
+        {
             return finish(Err(error));
         }
         let duration = match wav_duration_ms(&wav) {
@@ -96,7 +148,7 @@ pub fn convert_chapter(
             Err(error) => return finish(Err(error)),
         };
         marks.push(SentenceAudio {
-            text: sentence.clone(),
+            text: input.text.clone(),
             start_ms: cursor,
             end_ms: cursor + duration,
         });
