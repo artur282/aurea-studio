@@ -74,6 +74,8 @@ The data root is `~/AureaStudio` (override with `--data-dir` or `AUREA_STUDIO_HO
 
 `convert` resumes a paused or crashed job: completed chapters are reused from the temp cache, never re-encoded. A finished bundle is not overwritten without `--force`.
 
+Listing jobs or books, inspecting a job or book, previewing waveforms, exporting, and refreshing the desktop library do not pause active conversion jobs.
+
 ## Install
 
 Download the artifacts from the [latest release](https://github.com/artur282/aurea-studio/releases).
