@@ -1,9 +1,12 @@
 pub mod batch;
+pub mod cast;
+pub mod chapters;
 pub mod convert;
 pub mod export;
 pub mod import;
 pub mod jobs;
 pub mod library;
+pub mod pronounce;
 pub mod update;
 pub mod voices;
 pub mod waveform;

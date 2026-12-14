@@ -41,9 +41,106 @@ enum UpdateCommand {
 }
 
 #[derive(Subcommand)]
+enum CastCommand {
+    /// Show chapter, sentence and dialogue voice assignments.
+    Show {
+        book_id: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Set the automatic dialogue voice (use "none" to clear).
+    Dialogue {
+        book_id: String,
+        voice: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Set a chapter voice override (use "none" to clear).
+    Chapter {
+        book_id: String,
+        index: u32,
+        voice: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Set a sentence voice override (use "none" to clear).
+    Sentence {
+        book_id: String,
+        chapter: u32,
+        sentence: u32,
+        voice: String,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum PronounceCommand {
+    /// List a book's pronunciation entries.
+    List {
+        book_id: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Add or update a pronunciation entry.
+    Set {
+        book_id: String,
+        pattern: String,
+        replacement: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove a pronunciation entry.
+    Remove { book_id: String, pattern: String },
+}
+
+#[derive(Subcommand)]
+enum ChaptersCommand {
+    /// List chapters and their diff against the imported source.
+    Show {
+        book_id: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Move a chapter up or down.
+    Move {
+        book_id: String,
+        index: u32,
+        #[arg(long, default_value = "up", value_parser = ["up", "down"])]
+        direction: String,
+    },
+    /// Merge a chapter with the next one.
+    Merge { book_id: String, index: u32 },
+    /// Split a chapter before the given 1-based sentence number.
+    Split {
+        book_id: String,
+        index: u32,
+        #[arg(long)]
+        at: u32,
+        #[arg(long)]
+        title: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
 enum Command {
     /// Open the desktop workshop UI.
     Ui,
+    /// Configure multi-voice casting per chapter, sentence and dialogue.
+    Cast {
+        #[command(subcommand)]
+        command: CastCommand,
+    },
+    /// Manage a book's pronunciation dictionary.
+    Pronounce {
+        #[command(subcommand)]
+        command: PronounceCommand,
+    },
+    /// Merge, split or reorder chapters and inspect their diff.
+    Chapters {
+        #[command(subcommand)]
+        command: ChaptersCommand,
+    },
     /// Build or refresh the peak waveform of a converted bundle.
     Waveform {
         book_id: String,
@@ -78,6 +175,12 @@ enum Command {
         /// Overwrite bundles that already exist.
         #[arg(long)]
         force: bool,
+        /// Optional background audio file mixed under the speech with ducking.
+        #[arg(long)]
+        background: Option<PathBuf>,
+        /// Background gain relative to speech, 0.0..1.0.
+        #[arg(long, default_value_t = 0.15)]
+        background_volume: f32,
         #[arg(long)]
         json: bool,
         #[arg(long)]
@@ -126,6 +229,9 @@ enum Command {
         /// Seconds before the LAN link expires.
         #[arg(long, default_value_t = 600)]
         timeout: u64,
+        /// Bundle folder/zip, or a single M4B/MP3 audiobook file.
+        #[arg(long, default_value = "bundle", value_parser = ["bundle", "m4b", "mp3"])]
+        format: String,
         #[arg(long)]
         json: bool,
     },
@@ -150,6 +256,12 @@ enum Command {
         /// Overwrite an existing bundle.
         #[arg(long)]
         force: bool,
+        /// Optional background audio file mixed under the speech with ducking.
+        #[arg(long)]
+        background: Option<PathBuf>,
+        /// Background gain relative to speech, 0.0..1.0.
+        #[arg(long, default_value_t = 0.15)]
+        background_volume: f32,
         #[arg(long)]
         json: bool,
         #[arg(long)]
@@ -379,6 +491,85 @@ async fn run(cli: Cli) -> Result<(), CliError> {
             aurea_ui::run(workspace)?;
             Ok(())
         }
+        Command::Cast { command } => {
+            match command {
+                CastCommand::Show { book_id, json } => {
+                    commands::cast::show(&workspace, &book_id, json)?;
+                }
+                CastCommand::Dialogue {
+                    book_id,
+                    voice,
+                    json,
+                } => {
+                    commands::cast::dialogue(&workspace, &book_id, &voice, json)?;
+                }
+                CastCommand::Chapter {
+                    book_id,
+                    index,
+                    voice,
+                    json,
+                } => {
+                    commands::cast::chapter(&workspace, &book_id, index, &voice, json)?;
+                }
+                CastCommand::Sentence {
+                    book_id,
+                    chapter,
+                    sentence,
+                    voice,
+                    json,
+                } => {
+                    commands::cast::sentence(
+                        &workspace, &book_id, chapter, sentence, &voice, json,
+                    )?;
+                }
+            }
+            Ok(())
+        }
+        Command::Pronounce { command } => {
+            match command {
+                PronounceCommand::List { book_id, json } => {
+                    commands::pronounce::list(&workspace, &book_id, json)?;
+                }
+                PronounceCommand::Set {
+                    book_id,
+                    pattern,
+                    replacement,
+                    json,
+                } => {
+                    commands::pronounce::set(&workspace, &book_id, &pattern, &replacement, json)?;
+                }
+                PronounceCommand::Remove { book_id, pattern } => {
+                    commands::pronounce::remove(&workspace, &book_id, &pattern)?;
+                }
+            }
+            Ok(())
+        }
+        Command::Chapters { command } => {
+            match command {
+                ChaptersCommand::Show { book_id, json } => {
+                    commands::chapters::show(&workspace, &book_id, json)?;
+                }
+                ChaptersCommand::Move {
+                    book_id,
+                    index,
+                    direction,
+                } => {
+                    commands::chapters::move_chapter(&workspace, &book_id, index, &direction)?;
+                }
+                ChaptersCommand::Merge { book_id, index } => {
+                    commands::chapters::merge(&workspace, &book_id, index)?;
+                }
+                ChaptersCommand::Split {
+                    book_id,
+                    index,
+                    at,
+                    title,
+                } => {
+                    commands::chapters::split(&workspace, &book_id, index, at, title.as_deref())?;
+                }
+            }
+            Ok(())
+        }
         Command::Waveform {
             book_id,
             buckets,
@@ -410,6 +601,8 @@ async fn run(cli: Cli) -> Result<(), CliError> {
             bitrate,
             keep_temp,
             force,
+            background,
+            background_volume,
             json,
             quiet,
         } => {
@@ -423,6 +616,8 @@ async fn run(cli: Cli) -> Result<(), CliError> {
                     bitrate,
                     keep_temp,
                     force,
+                    background,
+                    background_volume,
                     json,
                     quiet,
                 },
@@ -489,6 +684,7 @@ async fn run(cli: Cli) -> Result<(), CliError> {
             android_sidecars,
             serve,
             timeout,
+            format,
             json,
         } => {
             commands::export::run(
@@ -501,6 +697,7 @@ async fn run(cli: Cli) -> Result<(), CliError> {
                     android_sidecars,
                     serve,
                     timeout,
+                    format,
                     json,
                 },
             )?;
@@ -524,6 +721,8 @@ async fn run(cli: Cli) -> Result<(), CliError> {
             bitrate,
             keep_temp,
             force,
+            background,
+            background_volume,
             json,
             quiet,
         } => {
@@ -537,6 +736,8 @@ async fn run(cli: Cli) -> Result<(), CliError> {
                     bitrate,
                     keep_temp,
                     force,
+                    background,
+                    background_volume,
                     json,
                     quiet,
                 },

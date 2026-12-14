@@ -45,6 +45,7 @@ impl ConvertHandle {
 }
 
 /// Starts a conversion on a background thread with its own SQLite connection.
+#[allow(clippy::too_many_arguments)]
 pub fn start(
     workspace: Workspace,
     book_id: Id,
@@ -53,6 +54,8 @@ pub fn start(
     output_dir: PathBuf,
     keep_temp: bool,
     force: bool,
+    background: Option<PathBuf>,
+    background_volume: f32,
 ) -> ConvertHandle {
     let state = Arc::new(Mutex::new(ConvertState {
         running: true,
@@ -69,6 +72,8 @@ pub fn start(
         output_dir,
         keep_temp,
         force,
+        background,
+        background_volume,
     };
     std::thread::spawn(move || {
         let result = run_conversion(&workspace, job, &thread_cancel, &thread_state);
@@ -99,6 +104,8 @@ struct ConversionJob {
     output_dir: PathBuf,
     keep_temp: bool,
     force: bool,
+    background: Option<PathBuf>,
+    background_volume: f32,
 }
 
 fn run_conversion(
@@ -123,6 +130,8 @@ fn run_conversion(
         keep_temp: job.keep_temp,
         force: job.force,
         cancel: Some(Arc::clone(cancel)),
+        background: job.background,
+        background_volume: job.background_volume,
     };
     let progress_state = Arc::clone(state);
     let mut on_progress = move |progress: Progress| {

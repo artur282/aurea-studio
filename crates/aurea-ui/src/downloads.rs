@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use aurea_core::Id;
 use aurea_pipeline::android::export_android_sidecars;
+use aurea_pipeline::audiobook::{export_audiobook, AudioFormat, AudiobookSummary};
 use aurea_pipeline::export::{bundle_dir, export_to_folder, ExportSummary};
 use aurea_pipeline::waveform::{load_or_build, Waveform, DEFAULT_BUCKETS};
 use aurea_pipeline::{record_voice, Workspace};
@@ -18,6 +19,7 @@ pub enum TaskOutcome {
     Voice(VoiceInfo),
     Piper(PathBuf),
     Export(ExportSummary),
+    Audiobook(AudiobookSummary),
     Waveform { book_id: Id, waveform: Waveform },
 }
 
@@ -98,11 +100,24 @@ pub fn start_export(
     zip: bool,
     force: bool,
     android: bool,
+    format: Option<AudioFormat>,
 ) -> TaskHandle {
     spawn("exporting the bundle", move |_state| {
         let store = workspace
             .open_store_read_only()
             .map_err(|error| error.to_string())?;
+        if let Some(format) = format {
+            let summary = export_audiobook(
+                &store,
+                &workspace.output_dir(),
+                &book_id,
+                &destination,
+                format,
+                force,
+            )
+            .map_err(|error| error.to_string())?;
+            return Ok(TaskOutcome::Audiobook(summary));
+        }
         if android {
             export_android_sidecars(&store, &workspace.output_dir(), &book_id)
                 .map_err(|error| error.to_string())?;

@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use aurea_core::{CoreError, Id};
 use aurea_pipeline::android::export_android_sidecars;
+use aurea_pipeline::audiobook::{export_audiobook, AudioFormat};
 use aurea_pipeline::export::{export_to_folder, serve_bundle};
 use aurea_pipeline::Workspace;
 use serde_json::json;
@@ -16,6 +17,7 @@ pub struct ExportOptions {
     pub android_sidecars: bool,
     pub serve: bool,
     pub timeout: u64,
+    pub format: String,
     pub json: bool,
 }
 
@@ -29,6 +31,7 @@ pub fn run(workspace: &Workspace, options: ExportOptions) -> Result<(), CoreErro
         android_sidecars,
         serve,
         timeout,
+        format,
         json: as_json,
     } = options;
     if book_id.trim().is_empty() {
@@ -36,6 +39,53 @@ pub fn run(workspace: &Workspace, options: ExportOptions) -> Result<(), CoreErro
     }
     let id = Id::from(book_id.as_str());
     let store = workspace.open_store_read_only()?;
+    let audio_format = if format.eq_ignore_ascii_case("bundle") {
+        None
+    } else {
+        Some(AudioFormat::parse(&format).ok_or_else(|| {
+            CoreError::InvalidInput(format!(
+                "unknown export format '{format}'; use bundle, m4b or mp3"
+            ))
+        })?)
+    };
+    if let Some(audio_format) = audio_format {
+        if serve || zip || android_sidecars {
+            return Err(CoreError::InvalidInput(
+                "--format m4b or mp3 only supports --to and --force".to_owned(),
+            ));
+        }
+        let destination = to.ok_or_else(|| {
+            CoreError::InvalidInput("--to <folder> is required for m4b/mp3 export".to_owned())
+        })?;
+        let summary = export_audiobook(
+            &store,
+            &workspace.output_dir(),
+            &id,
+            &destination,
+            audio_format,
+            force,
+        )?;
+        if as_json {
+            println!(
+                "{}",
+                json!({
+                    "format": audio_format.label(),
+                    "path": summary.path,
+                    "bytes": summary.bytes,
+                    "chapters": summary.chapters,
+                })
+            );
+        } else {
+            println!(
+                "Exported {} ({} chapters, {:.1} MB) to {}",
+                audio_format.label(),
+                summary.chapters,
+                summary.bytes as f64 / 1_000_000.0,
+                summary.path.display()
+            );
+        }
+        return Ok(());
+    }
     let sidecars = if android_sidecars {
         export_android_sidecars(&store, &workspace.output_dir(), &id)?.len()
     } else {

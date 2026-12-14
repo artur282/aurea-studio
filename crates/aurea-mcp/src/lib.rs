@@ -190,6 +190,8 @@ pub fn registry(config: &ServerConfig) -> Result<ToolRegistry, CoreError> {
                         .and_then(Value::as_bool)
                         .unwrap_or(false),
                     cancel: None,
+                    background: None,
+                    background_volume: aurea_pipeline::DEFAULT_BACKGROUND_VOLUME,
                 };
                 let mut guard = convert_store
                     .lock()

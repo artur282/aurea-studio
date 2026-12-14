@@ -11,6 +11,8 @@ use aurea_tts::VoiceInfo;
 
 use aurea_voices::{CatalogEntry, VoiceCatalog};
 
+use aurea_pipeline::audiobook::AudioFormat;
+
 use crate::convert::{start, ConvertHandle};
 use crate::downloads::{
     start_catalog, start_export, start_piper_install, start_voice_download, start_waveform,
@@ -86,6 +88,7 @@ enum Action {
         destination: PathBuf,
         zip: bool,
         android: bool,
+        format: Option<AudioFormat>,
     },
     Waveform {
         book_id: String,
@@ -110,6 +113,8 @@ struct StudioApp {
     catalog_reported: bool,
     export_path: String,
     export_android: bool,
+    export_format: Option<AudioFormat>,
+    background_path: String,
     output_path: String,
     waveform: Option<(String, Waveform)>,
     editor: ChapterEditor,
@@ -177,6 +182,12 @@ impl StudioApp {
             conversion_reported: false,
             export_path,
             export_android: false,
+            export_format: None,
+            background_path: settings
+                .background_audio
+                .as_ref()
+                .map(|path| path.display().to_string())
+                .unwrap_or_default(),
             output_path,
             waveform: None,
             editor: ChapterEditor::default(),
@@ -266,6 +277,8 @@ impl StudioApp {
                     output_dir,
                     keep_temp,
                     force,
+                    self.settings.background_audio.clone(),
+                    self.settings.background_volume,
                 );
                 self.convert = Some(handle);
                 self.conversion_reported = false;
@@ -315,6 +328,7 @@ impl StudioApp {
                 destination,
                 zip,
                 android,
+                format,
             } => {
                 if destination.as_os_str().is_empty() {
                     self.model.status = "Choose an export folder first".to_owned();
@@ -329,6 +343,7 @@ impl StudioApp {
                         zip,
                         true,
                         android,
+                        format,
                     ));
                 }
             }
@@ -340,6 +355,10 @@ impl StudioApp {
                     .get(self.voice_index)
                     .map(|voice| voice.id.clone());
                 self.settings.export_dir = Some(PathBuf::from(self.export_path.trim()));
+                self.settings.background_audio = {
+                    let trimmed = self.background_path.trim();
+                    (!trimmed.is_empty()).then(|| PathBuf::from(trimmed))
+                };
                 self.settings.output_dir = Some(PathBuf::from(self.output_path.trim()));
                 let saved = self
                     .model
@@ -415,6 +434,13 @@ impl StudioApp {
                         .as_ref()
                         .map(|zip| format!(" and {}", zip.display()))
                         .unwrap_or_default()
+                );
+            }
+            Some(Ok(TaskOutcome::Audiobook(summary))) => {
+                self.model.status = format!(
+                    "Exported {} to {}",
+                    summary.format.label(),
+                    summary.path.display()
                 );
             }
             Some(Ok(TaskOutcome::Waveform { book_id, waveform })) => {
@@ -803,7 +829,7 @@ impl StudioApp {
                 ui.add_space(2.0);
                 ui.horizontal(|ui| {
                     ui.label(theme::stamp("EXPORT").color(p.terracotta));
-                    ui.label(theme::mono("FOLDER · ÁUREA SIDECARS").color(p.muted));
+                    ui.label(theme::mono("FOLDER · M4B · MP3 · ÁUREA SIDECARS").color(p.muted));
                 });
                 ui.horizontal(|ui| {
                     ui.add(
@@ -811,33 +837,76 @@ impl StudioApp {
                             .hint_text("/media/usb or /path/to/export")
                             .desired_width(330.0),
                     );
-                    ui.checkbox(&mut self.export_android, "Áurea sidecars")
-                        .on_hover_text("Include android/ audio and camelCase sidecars");
+                    let selected = match self.export_format {
+                        None => "Bundle",
+                        Some(AudioFormat::M4b) => "M4B audiobook",
+                        Some(AudioFormat::Mp3) => "MP3 audiobook",
+                    };
+                    egui::ComboBox::from_id_salt("export-format")
+                        .selected_text(selected)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut self.export_format, None, "Bundle");
+                            ui.selectable_value(
+                                &mut self.export_format,
+                                Some(AudioFormat::M4b),
+                                "M4B audiobook",
+                            );
+                            ui.selectable_value(
+                                &mut self.export_format,
+                                Some(AudioFormat::Mp3),
+                                "MP3 audiobook",
+                            );
+                        });
+                    ui.add_enabled_ui(self.export_format.is_none(), |ui| {
+                        ui.checkbox(&mut self.export_android, "Áurea sidecars")
+                            .on_hover_text("Include android/ audio and camelCase sidecars");
+                    });
                 });
                 ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(!busy, theme::primary_button(p, "EXPORT FOLDER"))
-                        .on_hover_text("Copy the bundle into a folder")
-                        .clicked()
-                    {
-                        self.apply(Action::Export {
-                            book_id: book.id.to_string(),
-                            destination: PathBuf::from(self.export_path.trim()),
-                            zip: false,
-                            android: self.export_android,
-                        });
-                    }
-                    if ui
-                        .add_enabled(!busy, theme::ghost_button(p, "EXPORT ZIP"))
-                        .on_hover_text("Create a zip of the bundle")
-                        .clicked()
-                    {
-                        self.apply(Action::Export {
-                            book_id: book.id.to_string(),
-                            destination: PathBuf::from(self.export_path.trim()),
-                            zip: true,
-                            android: self.export_android,
-                        });
+                    if let Some(format) = self.export_format {
+                        if ui
+                            .add_enabled(
+                                !busy,
+                                theme::primary_button(p, format!("EXPORT {}", format.label())),
+                            )
+                            .on_hover_text("Export one audiobook file with chapters and cover")
+                            .clicked()
+                        {
+                            self.apply(Action::Export {
+                                book_id: book.id.to_string(),
+                                destination: PathBuf::from(self.export_path.trim()),
+                                zip: false,
+                                android: false,
+                                format: Some(format),
+                            });
+                        }
+                    } else {
+                        if ui
+                            .add_enabled(!busy, theme::primary_button(p, "EXPORT FOLDER"))
+                            .on_hover_text("Copy the bundle into a folder")
+                            .clicked()
+                        {
+                            self.apply(Action::Export {
+                                book_id: book.id.to_string(),
+                                destination: PathBuf::from(self.export_path.trim()),
+                                zip: false,
+                                android: self.export_android,
+                                format: None,
+                            });
+                        }
+                        if ui
+                            .add_enabled(!busy, theme::ghost_button(p, "EXPORT ZIP"))
+                            .on_hover_text("Create a zip of the bundle")
+                            .clicked()
+                        {
+                            self.apply(Action::Export {
+                                book_id: book.id.to_string(),
+                                destination: PathBuf::from(self.export_path.trim()),
+                                zip: true,
+                                android: self.export_android,
+                                format: None,
+                            });
+                        }
                     }
                     if ui
                         .add_enabled(!busy, theme::ghost_button(p, "SHOW WAVEFORM"))
@@ -1112,6 +1181,7 @@ impl StudioApp {
                         .effective_export_dir(&self.model.workspace)
                         .display()
                         .to_string();
+                    self.background_path = String::new();
                 }
             });
         });
@@ -1194,6 +1264,20 @@ impl StudioApp {
                         "Keep per-chapter cache after each conversion",
                     )
                     .on_hover_text("Reuse unchanged chapters when editing and re-rendering");
+                    ui.horizontal(|ui| {
+                        ui.label(theme::mono("BACKGROUND AUDIO").color(p.muted));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.background_path)
+                                .hint_text("/path/to/ambient.ogg (optional, loops with ducking)")
+                                .desired_width(360.0),
+                        );
+                        ui.add(
+                            egui::Slider::new(&mut self.settings.background_volume, 0.0..=1.0)
+                                .text("Volume")
+                                .max_decimals(2)
+                                .trailing_fill(true),
+                        );
+                    });
                 });
                 ui.add_space(8.0);
 

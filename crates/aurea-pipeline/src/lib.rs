@@ -6,6 +6,7 @@
 //! callback; they never touch the chapter cache.
 
 pub mod android;
+pub mod audiobook;
 pub mod export;
 pub mod services;
 pub mod settings;
@@ -20,18 +21,21 @@ pub use services::{
 pub use settings::{Settings, Theme};
 pub use workspace::Workspace;
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::AtomicBool;
 use std::sync::{mpsc, Arc, Mutex};
 
+use aurea_core::text::{apply_pronunciations, is_dialogue};
 use aurea_core::{
     now_rfc3339, BookMarks, Chapter, CoreError, Id, Job, JobChapter, JobStatus, Sentence,
 };
 use aurea_store::Store;
 use aurea_tts::{
-    assemble_marks, binary_version, convert_chapter, write_marks, ChapterAudio, ConvertOptions,
-    Encoder, FfmpegEncoder, PiperSynthesizer, PiperVoice, VoiceInfo,
+    assemble_marks, binary_version, convert_chapter_with, mix_background, write_marks,
+    ChapterAudio, ConvertOptions, Encoder, FfmpegEncoder, PiperSynthesizer, PiperVoice,
+    SentenceInput, Synthesizer, VoiceInfo,
 };
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -46,6 +50,9 @@ pub struct PipelinePaths {
     pub bin_dir: PathBuf,
 }
 
+/// Default background gain relative to speech.
+pub const DEFAULT_BACKGROUND_VOLUME: f32 = 0.15;
+
 /// One conversion request.
 #[derive(Debug, Clone)]
 pub struct ConvertRequest {
@@ -57,6 +64,10 @@ pub struct ConvertRequest {
     pub keep_temp: bool,
     pub force: bool,
     pub cancel: Option<Arc<AtomicBool>>,
+    /// Optional looped background audio mixed under the speech with ducking.
+    pub background: Option<PathBuf>,
+    /// Background gain relative to speech, 0.0..=1.0.
+    pub background_volume: f32,
 }
 
 /// Result of a completed conversion.
@@ -86,6 +97,105 @@ pub enum Progress {
     },
 }
 
+struct ChapterPlan {
+    chapter: Chapter,
+    inputs: Vec<SentenceInput>,
+    hash: String,
+}
+
+/// Synthesizer that dispatches each sentence to the selected Piper voice and
+/// resamples mismatched WAV sample rates to the default voice rate.
+struct VoiceBank {
+    default_id: String,
+    default: PiperSynthesizer,
+    overrides: HashMap<String, PiperSynthesizer>,
+    sample_rates: HashMap<String, u32>,
+    target_rate: u32,
+    ffmpeg: PathBuf,
+}
+
+impl VoiceBank {
+    fn synthesizer_for(&self, voice: Option<&str>) -> Result<(&PiperSynthesizer, u32), CoreError> {
+        match voice {
+            None => Ok((&self.default, self.target_rate)),
+            Some(id) if id == self.default_id => Ok((&self.default, self.target_rate)),
+            Some(id) => {
+                let synth = self.overrides.get(id).ok_or_else(|| {
+                    CoreError::MissingDependency(format!(
+                        "voice '{id}' is not installed; install it with `aurea-studio voices install <dir>`"
+                    ))
+                })?;
+                Ok((
+                    synth,
+                    self.sample_rates
+                        .get(id)
+                        .copied()
+                        .unwrap_or(self.target_rate),
+                ))
+            }
+        }
+    }
+}
+
+impl Synthesizer for VoiceBank {
+    fn synthesize(&self, text: &str, output_wav: &Path, speed: f32) -> Result<(), CoreError> {
+        self.default.synthesize(text, output_wav, speed)
+    }
+
+    fn synthesize_for(
+        &self,
+        voice: Option<&str>,
+        text: &str,
+        output_wav: &Path,
+        speed: f32,
+    ) -> Result<(), CoreError> {
+        let (synth, rate) = self.synthesizer_for(voice)?;
+        if rate == self.target_rate {
+            return synth.synthesize(text, output_wav, speed);
+        }
+        let raw = PathBuf::from(format!("{}.raw.wav", output_wav.display()));
+        synth.synthesize(text, &raw, speed)?;
+        let resampled = resample_wav(&self.ffmpeg, &raw, output_wav, self.target_rate);
+        let _ = std::fs::remove_file(&raw);
+        resampled
+    }
+}
+
+fn resample_wav(
+    ffmpeg: &Path,
+    input: &Path,
+    output: &Path,
+    sample_rate: u32,
+) -> Result<(), CoreError> {
+    let result = Command::new(ffmpeg)
+        .args([
+            "-y",
+            "-loglevel",
+            "error",
+            "-i",
+            input.to_str().unwrap_or_default(),
+            "-ar",
+            &sample_rate.to_string(),
+            "-ac",
+            "1",
+            "-c:a",
+            "pcm_s16le",
+            "-f",
+            "wav",
+            output.to_str().unwrap_or_default(),
+        ])
+        .output()
+        .map_err(|error| CoreError::MissingDependency(format!("cannot run ffmpeg: {error}")))?;
+    if result.status.success() {
+        Ok(())
+    } else {
+        Err(CoreError::Audio(format!(
+            "ffmpeg could not resample audio: {}",
+            String::from_utf8_lossy(&result.stderr).trim()
+        )))
+    }
+}
+
 /// Converts a book into `book.opus` plus `book.marks.json`, resuming completed
 /// chapters from a paused or interrupted job.
 pub fn convert(
@@ -101,6 +211,22 @@ pub fn convert(
         return Err(CoreError::InvalidInput(
             "speed must be a positive number".to_owned(),
         ));
+    }
+    if let Some(background) = &request.background {
+        if !request.background_volume.is_finite()
+            || !(0.0..=1.0).contains(&request.background_volume)
+        {
+            return Err(CoreError::InvalidInput(format!(
+                "background volume must be between 0.0 and 1.0, got {}",
+                request.background_volume
+            )));
+        }
+        if !background.is_file() {
+            return Err(CoreError::InvalidInput(format!(
+                "background audio is not a file: {}",
+                background.display()
+            )));
+        }
     }
     let book = store
         .get_book(&request.book_id)?
@@ -118,7 +244,7 @@ pub fn convert(
     let ffmpeg_binary = aurea_tts::find_binary("ffmpeg")?;
     let piper_voice = PiperVoice::open(&voice.path)?;
     let sample_rate = piper_voice.sample_rate()?;
-    let synthesizer = PiperSynthesizer::new(piper_voice, piper_binary.clone());
+    let default_synthesizer = PiperSynthesizer::new(piper_voice, piper_binary.clone());
     let encoder = FfmpegEncoder {
         binary: ffmpeg_binary.clone(),
         bitrate: request
@@ -154,12 +280,47 @@ pub fn convert(
             CoreError::InvalidInput("the book has no chapters to convert".to_owned()),
         );
     }
+    let pronunciations: Vec<(String, String)> = store
+        .pronunciations(&book.id)?
+        .into_iter()
+        .map(|entry| (entry.pattern, entry.replacement))
+        .collect();
+    let dialogue_voice = store.dialogue_voice(&book.id)?;
+    let (plans, referenced) = build_chapter_plans(
+        store,
+        &chapters,
+        request,
+        &pronunciations,
+        dialogue_voice.as_deref(),
+    )?;
+    let mut overrides = HashMap::new();
+    let mut sample_rates = HashMap::new();
+    for id in &referenced {
+        if *id == voice.id {
+            continue;
+        }
+        let info = find_voice(&voices, id, &paths.voices_dir)?;
+        let piper_voice = PiperVoice::open(&info.path)?;
+        sample_rates.insert(id.clone(), piper_voice.sample_rate()?);
+        overrides.insert(
+            id.clone(),
+            PiperSynthesizer::new(piper_voice, piper_binary.clone()),
+        );
+    }
+    let synthesizer = VoiceBank {
+        default_id: voice.id.clone(),
+        default: default_synthesizer,
+        overrides,
+        sample_rates,
+        target_rate: sample_rate,
+        ffmpeg: ffmpeg_binary.clone(),
+    };
     let previous = previous_chapters(store, &book.id, &voice.id, &output_dir, request, &job)?;
 
     let audios = match convert_chapters(
         store,
         &mut job,
-        &chapters,
+        &plans,
         &synthesizer,
         &encoder,
         &job_dir,
@@ -219,16 +380,7 @@ fn resolve_voice(
     voices_dir: &Path,
 ) -> Result<VoiceInfo, CoreError> {
     match requested {
-        Some(id) => voices
-            .iter()
-            .find(|voice| voice.id == id)
-            .cloned()
-            .ok_or_else(|| {
-                CoreError::MissingDependency(format!(
-                    "voice '{id}' is not installed in {}; run `aurea-studio voices install <dir>`",
-                    voices_dir.display()
-                ))
-            }),
+        Some(id) => find_voice(voices, &id, voices_dir),
         None => voices.first().cloned().ok_or_else(|| {
             CoreError::MissingDependency(format!(
                 "no Piper voice installed in {}; run `aurea-studio voices install <dir>`",
@@ -236,6 +388,67 @@ fn resolve_voice(
             ))
         }),
     }
+}
+
+fn find_voice(voices: &[VoiceInfo], id: &str, voices_dir: &Path) -> Result<VoiceInfo, CoreError> {
+    voices
+        .iter()
+        .find(|voice| voice.id == id)
+        .cloned()
+        .ok_or_else(|| {
+            CoreError::MissingDependency(format!(
+                "voice '{id}' is not installed in {}; run `aurea-studio voices install <dir>`",
+                voices_dir.display()
+            ))
+        })
+}
+
+fn build_chapter_plans(
+    store: &Store,
+    chapters: &[(Chapter, Vec<Sentence>)],
+    request: &ConvertRequest,
+    pronunciations: &[(String, String)],
+    dialogue_voice: Option<&str>,
+) -> Result<(Vec<ChapterPlan>, Vec<String>), CoreError> {
+    let mut plans = Vec::with_capacity(chapters.len());
+    let mut referenced: Vec<String> = Vec::new();
+    for (chapter, sentences) in chapters {
+        let chapter_voice = store.chapter_voice(&chapter.id)?;
+        let overrides: HashMap<Id, String> = store
+            .sentence_voice_overrides(&chapter.id)?
+            .into_iter()
+            .collect();
+        let mut inputs = Vec::with_capacity(sentences.len());
+        for sentence in sentences {
+            let voice = if let Some(override_voice) = overrides.get(&sentence.id) {
+                Some(override_voice.clone())
+            } else if is_dialogue(&sentence.text) {
+                dialogue_voice
+                    .map(str::to_owned)
+                    .or_else(|| chapter_voice.clone())
+            } else {
+                chapter_voice.clone()
+            };
+            if let Some(id) = &voice {
+                if !referenced.contains(id) {
+                    referenced.push(id.clone());
+                }
+            }
+            let spoken = apply_pronunciations(&sentence.text, pronunciations);
+            inputs.push(SentenceInput {
+                text: sentence.text.clone(),
+                spoken,
+                voice,
+            });
+        }
+        let hash = chapter_cache_hash(chapter, &inputs, request);
+        plans.push(ChapterPlan {
+            chapter: chapter.clone(),
+            inputs,
+            hash,
+        });
+    }
+    Ok((plans, referenced))
 }
 
 fn previous_chapters(
@@ -326,8 +539,8 @@ fn open_job(
 fn convert_chapters(
     store: &mut Store,
     job: &mut Job,
-    chapters: &[(Chapter, Vec<Sentence>)],
-    synthesizer: &PiperSynthesizer,
+    plans: &[ChapterPlan],
+    synthesizer: &VoiceBank,
     encoder: &FfmpegEncoder,
     job_dir: &Path,
     chapters_dir: &Path,
@@ -335,40 +548,40 @@ fn convert_chapters(
     request: &ConvertRequest,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<Vec<ChapterAudio>, CoreError> {
-    let total = chapters.len();
+    let total = plans.len();
     let mut audios: Vec<Option<ChapterAudio>> = (0..total).map(|_| None).collect();
     let mut completed = 0_usize;
     let mut tasks = Vec::new();
-    let hashes: Vec<String> = chapters
-        .iter()
-        .map(|(chapter, sentences)| chapter_cache_hash(chapter, sentences, request))
-        .collect();
 
-    for (position, (chapter, sentences)) in chapters.iter().enumerate() {
-        let audio_path = chapters_dir.join(format!("chapter_{:05}.opus", chapter.index));
-        let marks_path = chapters_dir.join(format!("chapter_{:05}.marks.json", chapter.index));
+    for (position, plan) in plans.iter().enumerate() {
+        let chapter = &plan.chapter;
+        let audio_path = chapters_dir.join(format!("chapter_{}.opus", chapter.id.as_str()));
+        let marks_path = chapters_dir.join(format!("chapter_{}.marks.json", chapter.id.as_str()));
         let reusable = previous.iter().any(|chapter_state| {
             chapter_state.chapter_id == chapter.id
                 && chapter_state.status == JobStatus::Completed
-                && chapter_state.text_hash.as_deref() == Some(hashes[position].as_str())
+                && chapter_state.text_hash.as_deref() == Some(plan.hash.as_str())
                 && audio_path.is_file()
                 && marks_path.is_file()
         });
         if reusable {
             let raw = std::fs::read_to_string(&marks_path)?;
-            let audio = serde_json::from_str::<ChapterAudio>(&raw).map_err(|error| {
+            let mut audio = serde_json::from_str::<ChapterAudio>(&raw).map_err(|error| {
                 CoreError::Storage(format!(
                     "invalid chapter marks {}: {error}",
                     marks_path.display()
                 ))
             })?;
+            audio.index = chapter.index;
+            audio.title = chapter.title.clone();
+            audio.opus_path = audio_path.clone();
             store.upsert_job_chapter(&JobChapter {
                 job_id: job.id.clone(),
                 chapter_id: chapter.id.clone(),
                 status: JobStatus::Completed,
                 audio_path: Some(audio_path),
                 duration_ms: Some(audio.duration_ms),
-                text_hash: Some(hashes[position].clone()),
+                text_hash: Some(plan.hash.clone()),
             })?;
             audios[position] = Some(audio.clone());
             completed += 1;
@@ -384,17 +597,14 @@ fn convert_chapters(
             store.update_job(job)?;
             continue;
         }
-        if sentences.is_empty() {
+        if plan.inputs.is_empty() {
             continue;
         }
         tasks.push((
             position,
             chapter.index,
             chapter.title.clone(),
-            sentences
-                .iter()
-                .map(|sentence| sentence.text.clone())
-                .collect::<Vec<_>>(),
+            plan.inputs.clone(),
             audio_path,
             marks_path,
             job_dir.join(format!("work_{:05}", chapter.index)),
@@ -414,8 +624,15 @@ fn convert_chapters(
             let sender = sender.clone();
             scope.spawn(move || loop {
                 let task = queue.lock().expect("chapter queue poisoned").pop_front();
-                let Some((position, chapter_index, title, texts, audio_path, marks_path, work_dir)) =
-                    task
+                let Some((
+                    position,
+                    chapter_index,
+                    title,
+                    inputs,
+                    audio_path,
+                    marks_path,
+                    work_dir,
+                )) = task
                 else {
                     break;
                 };
@@ -428,12 +645,12 @@ fn convert_chapters(
                         .unwrap_or_else(|| aurea_tts::DEFAULT_OPUS_BITRATE.to_owned()),
                     cancel: request.cancel.clone(),
                 };
-                let result = convert_chapter(
+                let result = convert_chapter_with(
                     synthesizer,
                     encoder,
                     chapter_index,
                     &title,
-                    &texts,
+                    &inputs,
                     &work_dir,
                     &audio_path,
                     &options,
@@ -450,7 +667,7 @@ fn convert_chapters(
 
         for (position, audio_path, marks_path, result) in receiver {
             let audio = result?;
-            let (chapter, _) = &chapters[position];
+            let chapter = &plans[position].chapter;
             let value = serde_json::to_value(&audio).map_err(|error| {
                 CoreError::Storage(format!("cannot serialize chapter marks: {error}"))
             })?;
@@ -461,7 +678,7 @@ fn convert_chapters(
                 status: JobStatus::Completed,
                 audio_path: Some(audio_path),
                 duration_ms: Some(audio.duration_ms),
-                text_hash: Some(hashes[position].clone()),
+                text_hash: Some(plans[position].hash.clone()),
             })?;
             completed += 1;
             progress(Progress::Chapter {
@@ -496,7 +713,7 @@ fn chapter_cache_key(voice_id: &str, request: &ConvertRequest) -> String {
 
 fn chapter_cache_hash(
     chapter: &Chapter,
-    sentences: &[Sentence],
+    inputs: &[SentenceInput],
     request: &ConvertRequest,
 ) -> String {
     let mut hasher = Sha256::new();
@@ -511,9 +728,13 @@ fn chapter_cache_hash(
             .unwrap_or(aurea_tts::DEFAULT_OPUS_BITRATE)
             .as_bytes(),
     );
-    for sentence in sentences {
+    for input in inputs {
         hasher.update([0]);
-        hasher.update(sentence.text.as_bytes());
+        hasher.update(input.text.as_bytes());
+        hasher.update([0]);
+        hasher.update(input.spoken.as_bytes());
+        hasher.update([0]);
+        hasher.update(input.voice.as_deref().unwrap_or_default().as_bytes());
     }
     let digest = hasher.finalize();
     let mut output = String::with_capacity(digest.len() * 2);
@@ -560,15 +781,42 @@ fn assemble_output(
     let chapter_paths: Vec<PathBuf> = audios.iter().map(|audio| audio.opus_path.clone()).collect();
     let final_opus = output_dir.join("book.opus");
     let temporary_opus = PathBuf::from(format!("{}.tmp", final_opus.display()));
-    encoder.encode_concat(&chapter_paths, &temporary_opus)?;
-    std::fs::rename(&temporary_opus, &final_opus).map_err(|error| {
-        CoreError::Io(format!("cannot publish {}: {error}", final_opus.display()))
-    })?;
+    if let Some(background) = &request.background {
+        let speech = PathBuf::from(format!("{}.speech.tmp", final_opus.display()));
+        let bitrate = request
+            .bitrate
+            .clone()
+            .unwrap_or_else(|| aurea_tts::DEFAULT_OPUS_BITRATE.to_owned());
+        let result = (|| -> Result<(), CoreError> {
+            encoder.encode_concat(&chapter_paths, &speech)?;
+            mix_background(
+                ffmpeg_binary,
+                &speech,
+                background,
+                &temporary_opus,
+                &bitrate,
+                request.background_volume,
+            )?;
+            std::fs::rename(&temporary_opus, &final_opus).map_err(|error| {
+                CoreError::Io(format!("cannot publish {}: {error}", final_opus.display()))
+            })
+        })();
+        let _ = std::fs::remove_file(&speech);
+        if result.is_err() {
+            let _ = std::fs::remove_file(&temporary_opus);
+        }
+        result?;
+    } else {
+        encoder.encode_concat(&chapter_paths, &temporary_opus)?;
+        std::fs::rename(&temporary_opus, &final_opus).map_err(|error| {
+            CoreError::Io(format!("cannot publish {}: {error}", final_opus.display()))
+        })?;
+    }
 
     let marks = assemble_marks(book, voice_id, language, audios)?;
     write_marks(&marks, &output_dir.join("book.marks.json"))?;
 
-    let metadata = json!({
+    let mut metadata = json!({
         "version": 1,
         "generator": format!("aurea-studio {}", env!("CARGO_PKG_VERSION")),
         "book_id": book.id,
@@ -584,6 +832,12 @@ fn assemble_output(
         "ffmpeg": binary_version(ffmpeg_binary),
         "created_at": now_rfc3339(),
     });
+    if let Some(background) = &request.background {
+        metadata["background_audio"] = json!(background
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned()));
+        metadata["background_volume"] = json!(request.background_volume);
+    }
     write_json_atomic(&output_dir.join("metadata.json"), &metadata)?;
 
     if let Some(cover) = &book.cover_path {

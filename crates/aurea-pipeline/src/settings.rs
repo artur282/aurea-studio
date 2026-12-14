@@ -44,6 +44,10 @@ pub struct Settings {
     pub export_dir: Option<PathBuf>,
     /// Keep the per-chapter cache after a successful conversion.
     pub keep_temp: bool,
+    /// Optional background audio mixed under speech during conversion.
+    pub background_audio: Option<PathBuf>,
+    /// Background gain relative to speech, 0.0..=1.0.
+    pub background_volume: f32,
     pub theme: Theme,
     /// Global UI zoom, 1.0 is the default size.
     pub font_scale: f32,
@@ -57,6 +61,8 @@ impl Default for Settings {
             output_dir: None,
             export_dir: None,
             keep_temp: false,
+            background_audio: None,
+            background_volume: crate::DEFAULT_BACKGROUND_VOLUME,
             theme: Theme::System,
             font_scale: 1.0,
         }
@@ -84,6 +90,17 @@ impl Settings {
     pub fn normalize(&mut self) {
         self.default_speed = self.default_speed.clamp(0.5, 2.0);
         self.font_scale = self.font_scale.clamp(0.8, 1.5);
+        if !self.background_volume.is_finite() {
+            self.background_volume = crate::DEFAULT_BACKGROUND_VOLUME;
+        }
+        self.background_volume = self.background_volume.clamp(0.0, 1.0);
+        if self
+            .background_audio
+            .as_ref()
+            .is_some_and(|path| path.as_os_str().is_empty())
+        {
+            self.background_audio = None;
+        }
         if self
             .output_dir
             .as_ref()
@@ -135,6 +152,8 @@ mod tests {
             output_dir: Some(PathBuf::from("/tmp/audio")),
             export_dir: Some(PathBuf::from("/media/usb")),
             keep_temp: true,
+            background_audio: Some(PathBuf::from("/tmp/rain.ogg")),
+            background_volume: 0.2,
             theme: Theme::Dark,
             font_scale: 1.1,
         };

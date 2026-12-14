@@ -13,6 +13,8 @@ pub struct BatchSettings {
     pub bitrate: Option<String>,
     pub keep_temp: bool,
     pub force: bool,
+    pub background: Option<PathBuf>,
+    pub background_volume: f32,
     pub json: bool,
     pub quiet: bool,
 }
@@ -91,6 +93,8 @@ pub fn run(workspace: &Workspace, settings: BatchSettings) -> Result<(), CoreErr
             keep_temp: settings.keep_temp,
             force: settings.force,
             cancel: None,
+            background: settings.background.clone(),
+            background_volume: settings.background_volume,
         };
         let title = book.title.clone();
         let as_json = settings.json;

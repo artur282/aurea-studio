@@ -12,6 +12,7 @@ ai-core = { path = "../../crates/ai-core" }
 aurea-core = { path = "../../crates/aurea-core" }
 aurea-mcp = { path = "../../crates/aurea-mcp" }
 aurea-pipeline = { path = "../../crates/aurea-pipeline" }
+aurea-store = { path = "../../crates/aurea-store" }
 aurea-ui = { path = "../../crates/aurea-ui" }
 aurea-tts = { path = "../../crates/aurea-tts" }
 aurea-voices = { path = "../../crates/aurea-voices" }

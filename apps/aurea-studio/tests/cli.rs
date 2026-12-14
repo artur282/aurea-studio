@@ -563,3 +563,409 @@ fn import_convert_resume_and_delete() {
     assert!(json_of(&listed.stdout).as_array().unwrap().is_empty());
     assert!(!data_dir.join("library").join(&book_id).exists());
 }
+
+fn make_voice_named(root: &Path, id: &str) -> PathBuf {
+    let voice = root.join(format!("voices-src/{id}"));
+    std::fs::create_dir_all(&voice).unwrap();
+    std::fs::write(voice.join("voice.onnx"), b"onnx").unwrap();
+    std::fs::write(
+        voice.join("voice.onnx.json"),
+        r#"{"audio":{"sample_rate":22050}}"#,
+    )
+    .unwrap();
+    voice
+}
+
+#[test]
+fn casting_and_pronunciations_select_voices_and_invalidate_cache() {
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = directory.path().join("data");
+    let bin = fake_tools(directory.path());
+    let first = make_voice_named(directory.path(), "es_ES-sharvard-medium");
+    let second = make_voice_named(directory.path(), "es_MX-carlfm-x_low");
+    let epub = Fixture::write_named(
+        directory.path(),
+        "dialogo.epub",
+        "Diálogo",
+        "\"Hola mundo.\"",
+    );
+    let imported = cli(
+        &data_dir,
+        &bin,
+        &["import", epub.to_str().unwrap(), "--json"],
+    );
+    assert_eq!(imported.code, 0, "stderr: {}", imported.stderr);
+    let book_id = json_of(&imported.stdout)["book_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    for voice in [&first, &second] {
+        let installed = cli(
+            &data_dir,
+            &bin,
+            &["voices", "install", voice.to_str().unwrap(), "--json"],
+        );
+        assert_eq!(installed.code, 0, "stderr: {}", installed.stderr);
+    }
+
+    let dialogue = cli(
+        &data_dir,
+        &bin,
+        &["cast", "dialogue", &book_id, "es_MX-carlfm-x_low", "--json"],
+    );
+    assert_eq!(dialogue.code, 0, "stderr: {}", dialogue.stderr);
+    let chapter = cli(
+        &data_dir,
+        &bin,
+        &[
+            "cast",
+            "chapter",
+            &book_id,
+            "1",
+            "es_ES-sharvard-medium",
+            "--json",
+        ],
+    );
+    assert_eq!(chapter.code, 0, "stderr: {}", chapter.stderr);
+    let sentence = cli(
+        &data_dir,
+        &bin,
+        &["cast", "sentence", &book_id, "0", "2", "none", "--json"],
+    );
+    assert_eq!(sentence.code, 0, "stderr: {}", sentence.stderr);
+    let shown = cli(&data_dir, &bin, &["cast", "show", &book_id, "--json"]);
+    assert_eq!(shown.code, 0, "stderr: {}", shown.stderr);
+    let shown = json_of(&shown.stdout);
+    assert_eq!(shown["dialogue_voice"], "es_MX-carlfm-x_low");
+    assert_eq!(shown["chapters"][1]["voice"], "es_ES-sharvard-medium");
+
+    let first_convert = cli(
+        &data_dir,
+        &bin,
+        &[
+            "convert",
+            &book_id,
+            "--voice",
+            "es_ES-sharvard-medium",
+            "--json",
+        ],
+    );
+    assert_eq!(first_convert.code, 0, "stderr: {}", first_convert.stderr);
+    let log_path = bin.join("piper.log");
+    let lines = std::fs::read_to_string(&log_path).unwrap();
+    let dialogue_lines = lines
+        .lines()
+        .filter(|line| line.contains("es_MX-carlfm-x_low"))
+        .count();
+    assert_eq!(
+        dialogue_lines, 1,
+        "the quoted sentence uses the dialogue voice: {lines}"
+    );
+
+    let initial = lines.lines().count();
+    let pronounce = cli(
+        &data_dir,
+        &bin,
+        &["pronounce", "set", &book_id, "Tercera", "Tersera", "--json"],
+    );
+    assert_eq!(pronounce.code, 0, "stderr: {}", pronounce.stderr);
+    let listed = cli(&data_dir, &bin, &["pronounce", "list", &book_id, "--json"]);
+    assert_eq!(listed.code, 0, "stderr: {}", listed.stderr);
+    assert_eq!(json_of(&listed.stdout)[0]["pattern"], "Tercera");
+
+    let second_convert = cli(
+        &data_dir,
+        &bin,
+        &[
+            "convert",
+            &book_id,
+            "--voice",
+            "es_ES-sharvard-medium",
+            "--force",
+            "--json",
+        ],
+    );
+    assert_eq!(second_convert.code, 0, "stderr: {}", second_convert.stderr);
+    let after = std::fs::read_to_string(&log_path).unwrap().lines().count();
+    assert_eq!(
+        after - initial,
+        2,
+        "only the chapter containing the pronounced word is re-synthesized"
+    );
+    let removed = cli(
+        &data_dir,
+        &bin,
+        &["pronounce", "remove", &book_id, "Tercera"],
+    );
+    assert_eq!(removed.code, 0, "stderr: {}", removed.stderr);
+    let listed = cli(&data_dir, &bin, &["pronounce", "list", &book_id, "--json"]);
+    assert_eq!(json_of(&listed.stdout).as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn chapters_reorder_merge_split_and_show_diff() {
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = directory.path().join("data");
+    let bin = fake_tools(directory.path());
+    let epub = Fixture::write(directory.path());
+    let imported = cli(
+        &data_dir,
+        &bin,
+        &["import", epub.to_str().unwrap(), "--json"],
+    );
+    let book_id = json_of(&imported.stdout)["book_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    {
+        let connection = rusqlite::Connection::open(data_dir.join("library.db")).unwrap();
+        connection
+            .execute(
+                "UPDATE chapters SET original_title = title, title = 'Renombrado' WHERE book_id = ?1 AND \"index\" = 0",
+                rusqlite::params![book_id],
+            )
+            .unwrap();
+    }
+
+    let initial = cli(&data_dir, &bin, &["chapters", "show", &book_id, "--json"]);
+    assert_eq!(initial.code, 0, "stderr: {}", initial.stderr);
+    let initial = json_of(&initial.stdout);
+    assert_eq!(initial["chapters"][0]["changes"]["title_original"], "Uno");
+    assert_eq!(initial["chapters"][0]["title"], "Renombrado");
+    assert_eq!(initial["chapters"][0]["sentences"], 3);
+
+    let split = cli(
+        &data_dir,
+        &bin,
+        &[
+            "chapters", "split", &book_id, "0", "--at", "2", "--title", "Mitad",
+        ],
+    );
+    assert_eq!(split.code, 0, "stderr: {}", split.stderr);
+    let after_split = cli(&data_dir, &bin, &["chapters", "show", &book_id, "--json"]);
+    let after_split = json_of(&after_split.stdout);
+    assert_eq!(after_split["chapters"].as_array().unwrap().len(), 3);
+    assert_eq!(after_split["chapters"][1]["title"], "Mitad");
+    assert_eq!(after_split["chapters"][0]["sentences"], 1);
+    assert_eq!(after_split["chapters"][1]["sentences"], 2);
+
+    let merge = cli(&data_dir, &bin, &["chapters", "merge", &book_id, "0"]);
+    assert_eq!(merge.code, 0, "stderr: {}", merge.stderr);
+    let after_merge = cli(&data_dir, &bin, &["chapters", "show", &book_id, "--json"]);
+    let after_merge = json_of(&after_merge.stdout);
+    assert_eq!(after_merge["chapters"].as_array().unwrap().len(), 2);
+    assert_eq!(after_merge["chapters"][0]["sentences"], 3);
+
+    let moved = cli(
+        &data_dir,
+        &bin,
+        &["chapters", "move", &book_id, "0", "--direction", "down"],
+    );
+    assert_eq!(moved.code, 0, "stderr: {}", moved.stderr);
+    let after_move = cli(&data_dir, &bin, &["chapters", "show", &book_id, "--json"]);
+    let after_move = json_of(&after_move.stdout);
+    assert_eq!(after_move["chapters"][0]["title"], "Dos");
+    assert_eq!(after_move["chapters"][1]["title"], "Renombrado");
+    let again = cli(
+        &data_dir,
+        &bin,
+        &["chapters", "move", &book_id, "1", "--direction", "down"],
+    );
+    assert_ne!(again.code, 0);
+}
+
+#[test]
+fn reordering_chapters_reuses_cached_audio_with_new_indexes() {
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = directory.path().join("data");
+    let bin = fake_tools(directory.path());
+    let voice = make_voice(directory.path());
+    let epub = Fixture::write(directory.path());
+    let imported = cli(
+        &data_dir,
+        &bin,
+        &["import", epub.to_str().unwrap(), "--json"],
+    );
+    let book_id = json_of(&imported.stdout)["book_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let installed = cli(
+        &data_dir,
+        &bin,
+        &["voices", "install", voice.to_str().unwrap(), "--json"],
+    );
+    assert_eq!(installed.code, 0, "stderr: {}", installed.stderr);
+    let first = cli(
+        &data_dir,
+        &bin,
+        &[
+            "convert",
+            &book_id,
+            "--voice",
+            "es_ES-sharvard-medium",
+            "--json",
+        ],
+    );
+    assert_eq!(first.code, 0, "stderr: {}", first.stderr);
+    let log_path = bin.join("piper.log");
+    let initial = std::fs::read_to_string(&log_path).unwrap().lines().count();
+
+    let moved = cli(
+        &data_dir,
+        &bin,
+        &["chapters", "move", &book_id, "0", "--direction", "down"],
+    );
+    assert_eq!(moved.code, 0, "stderr: {}", moved.stderr);
+    let second = cli(
+        &data_dir,
+        &bin,
+        &[
+            "convert",
+            &book_id,
+            "--voice",
+            "es_ES-sharvard-medium",
+            "--force",
+            "--json",
+        ],
+    );
+    assert_eq!(second.code, 0, "stderr: {}", second.stderr);
+    let after = std::fs::read_to_string(&log_path).unwrap().lines().count();
+    assert_eq!(
+        after - initial,
+        0,
+        "reordering must reuse cached chapter audio"
+    );
+    let output = json_of(&second.stdout)["output_dir"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let marks =
+        json_of(&std::fs::read_to_string(Path::new(&output).join("book.marks.json")).unwrap());
+    assert_eq!(marks["chapters"][0]["index"], 0);
+    assert_eq!(marks["chapters"][0]["title"], "Dos");
+    assert_eq!(marks["chapters"][0]["start_ms"], 0);
+    assert_eq!(marks["chapters"][0]["end_ms"], 400);
+    assert_eq!(marks["chapters"][1]["index"], 1);
+    assert_eq!(marks["chapters"][1]["title"], "Uno");
+    assert_eq!(marks["chapters"][1]["start_ms"], 400);
+    assert_eq!(marks["chapters"][1]["end_ms"], 1000);
+}
+
+#[test]
+fn exports_m4b_mp3_and_mixes_background_audio() {
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = directory.path().join("data");
+    let bin = fake_tools(directory.path());
+    let voice = make_voice(directory.path());
+    let epub = Fixture::write(directory.path());
+    let background = directory.path().join("ambient.ogg");
+    std::fs::write(&background, b"ambient").unwrap();
+    let imported = cli(
+        &data_dir,
+        &bin,
+        &["import", epub.to_str().unwrap(), "--json"],
+    );
+    assert_eq!(imported.code, 0, "stderr: {}", imported.stderr);
+    let book_id = json_of(&imported.stdout)["book_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let installed = cli(
+        &data_dir,
+        &bin,
+        &["voices", "install", voice.to_str().unwrap(), "--json"],
+    );
+    assert_eq!(installed.code, 0, "stderr: {}", installed.stderr);
+
+    let converted = cli(
+        &data_dir,
+        &bin,
+        &[
+            "convert",
+            &book_id,
+            "--voice",
+            "es_ES-sharvard-medium",
+            "--background",
+            background.to_str().unwrap(),
+            "--background-volume",
+            "0.2",
+            "--json",
+        ],
+    );
+    assert_eq!(converted.code, 0, "stderr: {}", converted.stderr);
+    let summary = json_of(&converted.stdout);
+    let output_dir = PathBuf::from(summary["output_dir"].as_str().unwrap());
+    let metadata = json_of(&std::fs::read_to_string(output_dir.join("metadata.json")).unwrap());
+    assert_eq!(metadata["background_audio"], "ambient.ogg");
+    let volume = metadata["background_volume"].as_f64().unwrap();
+    assert!((volume - 0.2).abs() < 1e-4, "volume was {volume}");
+
+    let export_dir = directory.path().join("audiobooks");
+    let m4b = cli(
+        &data_dir,
+        &bin,
+        &[
+            "export",
+            &book_id,
+            "--to",
+            export_dir.to_str().unwrap(),
+            "--format",
+            "m4b",
+            "--json",
+        ],
+    );
+    assert_eq!(m4b.code, 0, "stderr: {}", m4b.stderr);
+    let m4b = json_of(&m4b.stdout);
+    assert_eq!(m4b["format"], "M4B");
+    assert_eq!(m4b["chapters"], 2);
+    assert!(Path::new(m4b["path"].as_str().unwrap()).is_file());
+
+    let mp3 = cli(
+        &data_dir,
+        &bin,
+        &[
+            "export",
+            &book_id,
+            "--to",
+            export_dir.to_str().unwrap(),
+            "--format",
+            "mp3",
+            "--force",
+            "--json",
+        ],
+    );
+    assert_eq!(mp3.code, 0, "stderr: {}", mp3.stderr);
+    let mp3 = json_of(&mp3.stdout);
+    assert_eq!(mp3["format"], "MP3");
+    assert!(Path::new(mp3["path"].as_str().unwrap()).is_file());
+
+    let duplicate = cli(
+        &data_dir,
+        &bin,
+        &[
+            "export",
+            &book_id,
+            "--to",
+            export_dir.to_str().unwrap(),
+            "--format",
+            "m4b",
+            "--json",
+        ],
+    );
+    assert_ne!(duplicate.code, 0);
+    let invalid = cli(
+        &data_dir,
+        &bin,
+        &[
+            "export",
+            &book_id,
+            "--to",
+            export_dir.to_str().unwrap(),
+            "--format",
+            "m4b",
+            "--zip",
+        ],
+    );
+    assert_ne!(invalid.code, 0);
+}
