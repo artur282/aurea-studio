@@ -1,6 +1,6 @@
 # Aurea Studio roadmap
 
-**Status: M1–M8 complete on Linux, macOS and Windows (v1.10.0).** EPUB and text-PDF import, the SQLite library, app-managed Piper and voice downloads, the Piper/FFmpeg pipeline, sentence marks, resumable conversion, an egui/eframe desktop workshop with settings and export, an MCP stdio server, OS-keyring provider keys and Debian/AppImage/tarball packaging are implemented and covered by tests.
+**Status: M1–M8 complete on Linux, macOS and Windows (v1.11.0).** EPUB and text-PDF import, the SQLite library, app-managed Piper and voice downloads, the Piper/FFmpeg pipeline, sentence marks, resumable conversion, an egui/eframe desktop workshop with settings and export, an MCP stdio server, OS-keyring provider keys and Debian/AppImage/tarball packaging are implemented and covered by tests.
 
 ## Now
 
@@ -31,6 +31,12 @@
 - [x] Post-v1: chapter/sentence editor with non-destructive overrides, restore, persistent chapter cache and incremental re-render (issue #27; ADR 0017).
 - [x] Post-v1: compact Papel UX, conditional actions, readable sliders/buttons and clearer voice/job controls (issue #28; ADR 0018).
 - [x] Post-v1: shared Áurea app icon in the window, desktop entry, macOS bundle and Windows installer (issue #29; ADR 0019).
+- [x] Post-v1: multi-voice casting per chapter, sentence and dialogue, with CLI `cast`, editor controls and cache-aware synthesis (issue #31; ADR 0020).
+- [x] Post-v1: M4B and MP3 audiobook export with embedded chapters, metadata and cover, through CLI `export --format` and the desktop export card (issue #32; ADR 0021).
+- [x] Post-v1: per-book pronunciation dictionary applied only to spoken text, with CLI `pronounce` and an editor pane (issue #33; ADR 0022).
+- [x] Post-v1: chapter reorder, merge and split with an original-vs-current diff view, CLI `chapters` and editor controls (issue #34; ADR 0023).
+- [x] Post-v1: background audio with sidechain ducking, CLI flags, editor settings and metadata, keeping chapter caches speech-only (issue #35; ADR 0024).
+- [x] Post-v1: OCR for image-only pages in mixed PDFs while text pages stay untouched (issue #36; ADR 0025).
 
 ## Next
 
@@ -43,8 +49,9 @@
 - macOS and Windows installers are unsigned unless the signing secrets are configured; Gatekeeper/SmartScreen warnings remain in the unsigned build.
 - The update check is manual and report-only; there is no automatic download or installation.
 - MCP `convert_book` blocks the stdio server while it runs; acceptable for a local single-user server in v1.
-- PDF imports the text layer; OCR covers PDFs with no text layer at all. Mixed PDFs keep their text pages and skip image-only pages. Complex layouts may need manual chapter review.
+- PDF imports the text layer and OCR covers pages with no text layer, including image-only pages of mixed PDFs. Complex layouts may need manual chapter review.
 - The desktop shell has no automated visual test: model and services are tested, and visual QA is manual through `computer-use-linux`.
+- Android sidecar export still matches the imported source book, so heavily edited or restructured books should use M4B/MP3 export or a re-import.
 - AI helpers are optional and exposed through the provider CLI (`providers`, `models`, `chat`); conversion never calls a model.
 
 ## Later
