@@ -1,9 +1,9 @@
-//! PDF import with a text-layer fast path and an OCR fallback.
+//! PDF import with a text-layer fast path and a per-page OCR fallback.
 //!
 //! The importer extracts the text layer page by page and maps every page with
-//! text to one chapter. Pages without a text layer are rendered with Poppler
-//! and recognized with Tesseract when OCR is enabled; the fallback is what
-//! makes scanned books importable.
+//! text to one chapter. When OCR is enabled, mixed PDFs keep their text pages
+//! untouched and image-only pages are rendered with Poppler and recognized with
+//! Tesseract; fully scanned PDFs go through the same fallback.
 
 use std::path::Path;
 
@@ -54,7 +54,9 @@ pub(super) fn import(path: &Path, options: &ImportOptions) -> Result<ImportedBoo
     let mut paragraphs_by_page: Vec<Vec<String>> =
         pages.iter().map(|page| page_paragraphs(page)).collect();
 
-    let needs_ocr = options.ocr && paragraphs_by_page.iter().all(Vec::is_empty);
+    // Mixed PDFs keep text-layer pages untouched and OCR only image-only pages;
+    // PDFs where every page has text never invoke Poppler or Tesseract.
+    let needs_ocr = options.ocr && paragraphs_by_page.iter().any(Vec::is_empty);
     let rendered = if needs_ocr {
         Some(ocr::render_pages(path, options.ocr_dpi)?)
     } else {
@@ -92,7 +94,7 @@ pub(super) fn import(path: &Path, options: &ImportOptions) -> Result<ImportedBoo
         } else if options.ocr {
             "the PDF has no extractable text layer and OCR produced no text"
         } else {
-            "the PDF has no extractable text layer; scanned PDFs need OCR"
+            "the PDF has no extractable text layer; image-only PDFs need OCR"
         };
         return Err(CoreError::UnsupportedFormat(message.to_owned()));
     }

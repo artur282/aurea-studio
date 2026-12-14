@@ -336,6 +336,66 @@ fn pdf_fixture(path: &Path) {
     document.save(path).unwrap();
 }
 
+fn mixed_pdf_fixture(path: &Path) {
+    let scanned = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/scanned.pdf");
+    let mut document = Document::load(&scanned).unwrap();
+    let catalog_id = document
+        .trailer
+        .get(b"Root")
+        .unwrap()
+        .as_reference()
+        .unwrap();
+    let pages_id = document
+        .get_object(catalog_id)
+        .unwrap()
+        .as_dict()
+        .unwrap()
+        .get(b"Pages")
+        .unwrap()
+        .as_reference()
+        .unwrap();
+    let font_id = document.add_object(dictionary! {
+        "Type" => "Font",
+        "Subtype" => "Type1",
+        "BaseFont" => "Courier",
+    });
+    let resources_id = document.add_object(dictionary! {
+        "Font" => dictionary! { "F1" => font_id },
+    });
+    let content = Content {
+        operations: vec![
+            Operation::new("BT", vec![]),
+            Operation::new("Tf", vec!["F1".into(), 14.into()]),
+            Operation::new("Td", vec![72.into(), 720.into()]),
+            Operation::new(
+                "Tj",
+                vec![Object::string_literal("Texto de la primera pagina.")],
+            ),
+            Operation::new("ET", vec![]),
+        ],
+    };
+    let content_id = document.add_object(Stream::new(dictionary! {}, content.encode().unwrap()));
+    let page_id = document.add_object(dictionary! {
+        "Type" => "Page",
+        "Parent" => pages_id,
+        "Contents" => content_id,
+        "Resources" => resources_id,
+        "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+    });
+    let pages = document
+        .get_object_mut(pages_id)
+        .unwrap()
+        .as_dict_mut()
+        .unwrap();
+    let count = {
+        let kids = pages.get_mut(b"Kids").unwrap().as_array_mut().unwrap();
+        kids.insert(0, page_id.into());
+        kids.len() as i64
+    };
+    pages.set("Count", count);
+    document.save(path).unwrap();
+}
+
 #[test]
 fn imports_text_pdf_pages_as_chapters() {
     let directory = tempfile::tempdir().unwrap();
@@ -378,6 +438,48 @@ fn imports_scanned_pdf_with_ocr() {
         .cloned()
         .collect::<Vec<_>>()
         .join(" ");
+    let upper = text.to_ascii_uppercase();
+    assert!(upper.contains("AUREA STUDIO OCR"), "OCR text: {text}");
+    assert!(upper.contains("SCANNED PDF"));
+}
+
+#[test]
+fn keeps_text_page_of_mixed_pdf_when_ocr_is_disabled() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("mixed.pdf");
+    mixed_pdf_fixture(&path);
+
+    let imported = import_with(&path, &ImportOptions::default().without_ocr()).unwrap();
+    assert_eq!(imported.chapters.len(), 1);
+    assert_eq!(imported.chapters[0].title, "Page 1");
+    assert_eq!(
+        imported.chapters[0].paragraphs,
+        vec!["Texto de la primera pagina."]
+    );
+}
+
+#[test]
+fn imports_text_and_ocr_pages_of_mixed_pdf() {
+    if std::env::var("AUREA_OCR_TESTS").ok().as_deref() != Some("1") {
+        eprintln!(
+            "skipping mixed-PDF OCR test; set AUREA_OCR_TESTS=1 with tesseract and pdftoppm installed"
+        );
+        return;
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("mixed.pdf");
+    mixed_pdf_fixture(&path);
+
+    let options = ImportOptions::default().with_ocr_language("eng");
+    let imported = import_with(&path, &options).unwrap();
+    assert_eq!(imported.chapters.len(), 2);
+    assert_eq!(imported.chapters[0].title, "Page 1");
+    assert_eq!(
+        imported.chapters[0].paragraphs,
+        vec!["Texto de la primera pagina."]
+    );
+    assert_eq!(imported.chapters[1].title, "Page 2");
+    let text = imported.chapters[1].paragraphs.to_vec().join(" ");
     let upper = text.to_ascii_uppercase();
     assert!(upper.contains("AUREA STUDIO OCR"), "OCR text: {text}");
     assert!(upper.contains("SCANNED PDF"));
