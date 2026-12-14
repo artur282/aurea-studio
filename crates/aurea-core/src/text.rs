@@ -282,6 +282,94 @@ fn number_abbreviations(language: &str) -> &'static [&'static str] {
     }
 }
 
+/// Reports whether a sentence is dialogue rather than narration.
+///
+/// The detector is intentionally deterministic: a sentence is dialogue when
+/// its first non-space character opens a quote or is a dialogue dash. It is
+/// used by the optional dialogue voice in the conversion pipeline.
+pub fn is_dialogue(sentence: &str) -> bool {
+    let trimmed = sentence.trim_start();
+    let mut chars = trimmed.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    match first {
+        '—' | '–' | '«' | '“' | '”' | '"' | '\'' => true,
+        '-' => chars.next().is_some_and(char::is_whitespace),
+        _ => false,
+    }
+}
+
+/// Rewrites text for synthesis using a pronunciation dictionary.
+///
+/// Entries are applied case-insensitively and only on whole words when the
+/// pattern starts or ends with an alphanumeric character. Longer patterns win
+/// over shorter ones so specific names can override common words. The
+/// original displayed text is never modified; callers store the result as the
+/// spoken text and keep the source sentence in marks.
+pub fn apply_pronunciations(text: &str, entries: &[(String, String)]) -> String {
+    if text.is_empty() || entries.is_empty() {
+        return text.to_owned();
+    }
+    let mut rules: Vec<(Vec<char>, String)> = entries
+        .iter()
+        .filter_map(|entry| {
+            let pattern = entry.0.trim();
+            if pattern.is_empty() {
+                return None;
+            }
+            Some((pattern.chars().collect::<Vec<char>>(), entry.1.clone()))
+        })
+        .collect();
+    rules.sort_by_key(|rule| std::cmp::Reverse(rule.0.len()));
+    if rules.is_empty() {
+        return text.to_owned();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut output = String::with_capacity(text.len());
+    let mut index = 0_usize;
+    while index < chars.len() {
+        let mut matched: Option<(usize, &str)> = None;
+        for (pattern, replacement) in &rules {
+            let length = pattern.len();
+            if index + length > chars.len() {
+                continue;
+            }
+            if !chars_match(&chars[index..index + length], pattern) {
+                continue;
+            }
+            let boundary_before = index == 0
+                || !pattern.first().is_some_and(|c| c.is_alphanumeric())
+                || !chars[index - 1].is_alphanumeric();
+            let boundary_after = index + length == chars.len()
+                || !pattern.last().is_some_and(|c| c.is_alphanumeric())
+                || !chars[index + length].is_alphanumeric();
+            if boundary_before && boundary_after {
+                matched = Some((length, replacement.as_str()));
+                break;
+            }
+        }
+        if let Some((length, replacement)) = matched {
+            output.push_str(replacement);
+            index += length;
+        } else {
+            output.push(chars[index]);
+            index += 1;
+        }
+    }
+    output
+}
+
+fn chars_match(slice: &[char], pattern: &[char]) -> bool {
+    slice.iter().zip(pattern.iter()).all(|(left, right)| {
+        left == right
+            || left
+                .to_lowercase()
+                .collect::<String>()
+                .eq(&right.to_lowercase().collect::<String>())
+    })
+}
+
 /// Builds a filesystem-safe slug from a book title.
 pub fn slugify(title: &str) -> String {
     let mut slug = String::with_capacity(title.len());
@@ -411,6 +499,47 @@ mod tests {
         let paragraph = "Uno. Dos! Tres?";
         let joined = split_sentences(paragraph, "es").join(" ");
         assert_eq!(joined, paragraph);
+    }
+
+    #[test]
+    fn detects_dialogue_sentences() {
+        assert!(is_dialogue("—¿Vienes?"));
+        assert!(is_dialogue("- Vengo."));
+        assert!(is_dialogue("\"Hola.\""));
+        assert!(is_dialogue("«Sí.»"));
+        assert!(!is_dialogue("Dijo: \"Vamos.\""));
+        assert!(!is_dialogue("-"));
+        assert!(!is_dialogue(""));
+        assert!(!is_dialogue("El narrador habla."));
+    }
+
+    #[test]
+    fn applies_pronunciations_on_whole_words_case_insensitively() {
+        let entries = vec![
+            ("Worcester".to_owned(), "Wúster".to_owned()),
+            ("García".to_owned(), "Garsía".to_owned()),
+            ("Márquez".to_owned(), "Márkes".to_owned()),
+            ("García Márquez".to_owned(), "Garsía Márkes".to_owned()),
+        ];
+        assert_eq!(
+            apply_pronunciations(
+                "Hola Worcester, worcesteriano y WORCESTER; García Márquez escribió.",
+                &entries
+            ),
+            "Hola Wúster, worcesteriano y Wúster; Garsía Márkes escribió."
+        );
+        assert_eq!(
+            apply_pronunciations("GARCÍA dijo.", &entries),
+            "Garsía dijo."
+        );
+        assert_eq!(apply_pronunciations("Texto normal.", &[]), "Texto normal.");
+        assert_eq!(
+            apply_pronunciations(
+                "¡Worcester!",
+                &[(" Worcester ".to_owned(), "Wúster".to_owned())]
+            ),
+            "¡Wúster!"
+        );
     }
 
     #[test]

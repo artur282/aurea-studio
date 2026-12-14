@@ -9,11 +9,28 @@ use std::path::{Path, PathBuf};
 use aurea_core::text::split_chapter;
 use aurea_core::{
     now_rfc3339, Book, Chapter, CoreError, Id, ImportedChapter, Job, JobChapter, JobStatus,
-    Sentence, Voice,
+    Pronunciation, Sentence, Voice,
 };
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 4;
+
+/// One edited sentence in a chapter diff.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SentenceChange {
+    pub sentence_id: Id,
+    pub index: u32,
+    pub current: String,
+    pub original: String,
+}
+
+/// The current chapter content compared with the imported source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChapterChanges {
+    pub title_current: String,
+    pub title_original: Option<String>,
+    pub sentences: Vec<SentenceChange>,
+}
 
 /// A SQLite-backed library store.
 pub struct Store {
@@ -64,6 +81,8 @@ impl Store {
         let has_original_text = column_exists(&self.connection, "sentences", "original_text")?;
         let has_original_title = column_exists(&self.connection, "chapters", "original_title")?;
         let has_text_hash = column_exists(&self.connection, "job_chapters", "text_hash")?;
+        let has_chapter_voice = column_exists(&self.connection, "chapters", "voice_id")?;
+        let has_sentence_voice = column_exists(&self.connection, "sentences", "voice_id")?;
         let transaction = self
             .connection
             .transaction()
@@ -114,6 +133,17 @@ CREATE TABLE IF NOT EXISTS devices (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, last_export_at TEXT
 );
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS book_casting (
+  book_id TEXT PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,
+  dialogue_voice TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS pronunciations (
+  id TEXT PRIMARY KEY,
+  book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+  pattern TEXT NOT NULL,
+  replacement TEXT NOT NULL,
+  UNIQUE(book_id, pattern)
+);
 "#,
             )
             .map_err(|error| storage("creating the schema", error))?;
@@ -131,6 +161,16 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
             transaction
                 .execute_batch("ALTER TABLE job_chapters ADD COLUMN text_hash TEXT;")
                 .map_err(|error| storage("adding the chapter text hash", error))?;
+        }
+        if !has_chapter_voice {
+            transaction
+                .execute_batch("ALTER TABLE chapters ADD COLUMN voice_id TEXT;")
+                .map_err(|error| storage("adding the chapter voice column", error))?;
+        }
+        if !has_sentence_voice {
+            transaction
+                .execute_batch("ALTER TABLE sentences ADD COLUMN voice_id TEXT;")
+                .map_err(|error| storage("adding the sentence voice column", error))?;
         }
         transaction
             .execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))
@@ -524,6 +564,435 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
         Ok(deleted > 0)
     }
 
+    // --- pronunciations --------------------------------------------------
+
+    /// Inserts or updates one pronunciation entry for a book.
+    pub fn set_pronunciation(
+        &mut self,
+        book_id: &Id,
+        pattern: &str,
+        replacement: &str,
+    ) -> Result<Pronunciation, CoreError> {
+        let pattern = pattern.trim();
+        let replacement = replacement.trim();
+        if pattern.is_empty() {
+            return Err(CoreError::InvalidInput(
+                "a pronunciation pattern cannot be empty".to_owned(),
+            ));
+        }
+        if replacement.is_empty() {
+            return Err(CoreError::InvalidInput(
+                "a pronunciation replacement cannot be empty".to_owned(),
+            ));
+        }
+        if self.get_book(book_id)?.is_none() {
+            return Err(CoreError::NotFound(format!("book {book_id}")));
+        }
+        let transaction = self
+            .connection
+            .transaction()
+            .map_err(|error| storage("starting a pronunciation write", error))?;
+        transaction
+            .execute(
+                "INSERT INTO pronunciations (id, book_id, pattern, replacement)
+                 VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(book_id, pattern) DO UPDATE SET replacement = excluded.replacement",
+                params![Id::new().as_str(), book_id.as_str(), pattern, replacement],
+            )
+            .map_err(|error| storage("saving a pronunciation", error))?;
+        let (id, stored_pattern, stored_replacement): (String, String, String) = transaction
+            .query_row(
+                "SELECT id, pattern, replacement FROM pronunciations
+                 WHERE book_id = ?1 AND pattern = ?2",
+                params![book_id.as_str(), pattern],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .map_err(|error| storage("reading the saved pronunciation", error))?;
+        transaction
+            .commit()
+            .map_err(|error| storage("committing a pronunciation write", error))?;
+        Ok(Pronunciation {
+            id: Id::from(id),
+            book_id: book_id.clone(),
+            pattern: stored_pattern,
+            replacement: stored_replacement,
+        })
+    }
+
+    /// Lists a book's pronunciation entries by pattern.
+    pub fn pronunciations(&self, book_id: &Id) -> Result<Vec<Pronunciation>, CoreError> {
+        let mut statement = self
+            .connection
+            .prepare(
+                "SELECT id, book_id, pattern, replacement FROM pronunciations
+                 WHERE book_id = ?1 ORDER BY pattern COLLATE NOCASE, id",
+            )
+            .map_err(|error| storage("preparing the pronunciation list", error))?;
+        let rows = statement
+            .query_map(params![book_id.as_str()], |row| {
+                Ok(Pronunciation {
+                    id: Id::from(row.get::<_, String>(0)?),
+                    book_id: Id::from(row.get::<_, String>(1)?),
+                    pattern: row.get(2)?,
+                    replacement: row.get(3)?,
+                })
+            })
+            .map_err(|error| storage("listing pronunciations", error))?;
+        collect(rows)
+    }
+
+    /// Removes one pattern from a book's pronunciation dictionary.
+    pub fn remove_pronunciation(&mut self, book_id: &Id, pattern: &str) -> Result<bool, CoreError> {
+        let deleted = self
+            .connection
+            .execute(
+                "DELETE FROM pronunciations WHERE book_id = ?1 AND pattern = ?2",
+                params![book_id.as_str(), pattern.trim()],
+            )
+            .map_err(|error| storage("removing a pronunciation", error))?;
+        Ok(deleted > 0)
+    }
+
+    // --- chapter restructuring -------------------------------------------
+
+    /// Returns the current and imported text of every changed part of a chapter.
+    pub fn chapter_changes(&self, chapter_id: &Id) -> Result<ChapterChanges, CoreError> {
+        let (title_current, title_original): (String, Option<String>) = self
+            .connection
+            .query_row(
+                "SELECT title, original_title FROM chapters WHERE id = ?1",
+                params![chapter_id.as_str()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(|error| storage("reading a chapter for the diff", error))?
+            .ok_or_else(|| CoreError::NotFound(format!("chapter {chapter_id}")))?;
+        let mut statement = self
+            .connection
+            .prepare(
+                r#"SELECT id, "index", text, original_text FROM sentences
+                   WHERE chapter_id = ?1 AND original_text IS NOT NULL ORDER BY "index""#,
+            )
+            .map_err(|error| storage("preparing a chapter diff", error))?;
+        let rows = statement
+            .query_map(params![chapter_id.as_str()], |row| {
+                Ok(SentenceChange {
+                    sentence_id: Id::from(row.get::<_, String>(0)?),
+                    index: row.get(1)?,
+                    current: row.get(2)?,
+                    original: row.get(3)?,
+                })
+            })
+            .map_err(|error| storage("reading a chapter diff", error))?;
+        let sentences = collect(rows)?;
+        Ok(ChapterChanges {
+            title_current,
+            title_original,
+            sentences,
+        })
+    }
+
+    /// Reorders every chapter of a book; `ordered` must list each chapter id
+    /// exactly once.
+    pub fn reorder_chapters(&mut self, book_id: &Id, ordered: &[Id]) -> Result<(), CoreError> {
+        let chapters = self.chapters(book_id)?;
+        if ordered.len() != chapters.len()
+            || ordered
+                .iter()
+                .any(|id| !chapters.iter().any(|chapter| &chapter.id == id))
+        {
+            return Err(CoreError::InvalidInput(
+                "the chapter order must list every chapter exactly once".to_owned(),
+            ));
+        }
+        let mut seen = std::collections::HashSet::new();
+        if ordered.iter().any(|id| !seen.insert(id)) {
+            return Err(CoreError::InvalidInput(
+                "the chapter order must list every chapter exactly once".to_owned(),
+            ));
+        }
+        let transaction = self
+            .connection
+            .transaction()
+            .map_err(|error| storage("starting a chapter reorder", error))?;
+        renumber_chapters(&transaction, book_id, ordered)?;
+        transaction
+            .commit()
+            .map_err(|error| storage("committing a chapter reorder", error))?;
+        Ok(())
+    }
+
+    /// Merges the chapter at `chapter_id` with the next chapter of its book.
+    /// The first chapter survives and keeps its title; the second is removed.
+    pub fn merge_with_next(&mut self, chapter_id: &Id) -> Result<Id, CoreError> {
+        let (book_id, _): (String, i64) = self
+            .connection
+            .query_row(
+                r#"SELECT book_id, "index" FROM chapters WHERE id = ?1"#,
+                params![chapter_id.as_str()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(|error| storage("reading a chapter to merge", error))?
+            .ok_or_else(|| CoreError::NotFound(format!("chapter {chapter_id}")))?;
+        let book_id = Id::from(book_id);
+        let chapters = self.chapters(&book_id)?;
+        let position = chapters
+            .iter()
+            .position(|chapter| &chapter.id == chapter_id)
+            .ok_or_else(|| CoreError::NotFound(format!("chapter {chapter_id}")))?;
+        let Some(next) = chapters.get(position + 1) else {
+            return Err(CoreError::InvalidInput(
+                "the last chapter has no next chapter to merge with".to_owned(),
+            ));
+        };
+        let next_id = next.id.clone();
+        let next_sentences = self.sentences(&next_id)?;
+        let transaction = self
+            .connection
+            .transaction()
+            .map_err(|error| storage("starting a chapter merge", error))?;
+        let first_count: i64 = transaction
+            .query_row(
+                r#"SELECT COUNT(*) FROM sentences WHERE chapter_id = ?1"#,
+                params![chapter_id.as_str()],
+                |row| row.get(0),
+            )
+            .map_err(|error| storage("counting merged sentences", error))?;
+        for (offset, sentence) in next_sentences.iter().enumerate() {
+            transaction
+                .execute(
+                    r#"UPDATE sentences SET chapter_id = ?1, "index" = ?2 WHERE id = ?3"#,
+                    params![
+                        chapter_id.as_str(),
+                        first_count + offset as i64,
+                        sentence.id.as_str()
+                    ],
+                )
+                .map_err(|error| storage("moving a merged sentence", error))?;
+        }
+        transaction
+            .execute(
+                "DELETE FROM chapters WHERE id = ?1",
+                params![next_id.as_str()],
+            )
+            .map_err(|error| storage("removing the merged chapter", error))?;
+        let ordered: Vec<Id> = chapters
+            .iter()
+            .filter(|chapter| chapter.id != next_id)
+            .map(|chapter| chapter.id.clone())
+            .collect();
+        renumber_chapters(&transaction, &book_id, &ordered)?;
+        transaction
+            .commit()
+            .map_err(|error| storage("committing a chapter merge", error))?;
+        Ok(chapter_id.clone())
+    }
+
+    /// Splits a chapter before `sentence_index` (1-based relative to its
+    /// sentences), moving the tail into a new chapter titled `title`.
+    pub fn split_chapter(
+        &mut self,
+        chapter_id: &Id,
+        sentence_index: u32,
+        title: &str,
+    ) -> Result<Id, CoreError> {
+        let title = title.trim();
+        if title.is_empty() {
+            return Err(CoreError::InvalidInput(
+                "a chapter title cannot be empty".to_owned(),
+            ));
+        }
+        let (book_id, _): (String, i64) = self
+            .connection
+            .query_row(
+                r#"SELECT book_id, "index" FROM chapters WHERE id = ?1"#,
+                params![chapter_id.as_str()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(|error| storage("reading a chapter to split", error))?
+            .ok_or_else(|| CoreError::NotFound(format!("chapter {chapter_id}")))?;
+        let book_id = Id::from(book_id);
+        let sentences = self.sentences(chapter_id)?;
+        let split = sentence_index as usize;
+        if split == 0 || split >= sentences.len() {
+            return Err(CoreError::InvalidInput(format!(
+                "the split point must be between 1 and {}",
+                sentences.len().saturating_sub(1)
+            )));
+        }
+        let chapters = self.chapters(&book_id)?;
+        let position = chapters
+            .iter()
+            .position(|chapter| &chapter.id == chapter_id)
+            .ok_or_else(|| CoreError::NotFound(format!("chapter {chapter_id}")))?;
+        let new_id = Id::new();
+        let temporary_index = chapters
+            .iter()
+            .map(|chapter| chapter.index as i64)
+            .max()
+            .unwrap_or(-1)
+            + 1;
+        let transaction = self
+            .connection
+            .transaction()
+            .map_err(|error| storage("starting a chapter split", error))?;
+        transaction
+            .execute(
+                r#"INSERT INTO chapters (id, book_id, "index", title, start_sentence, end_sentence)
+                   VALUES (?1, ?2, ?3, ?4, NULL, NULL)"#,
+                params![new_id.as_str(), book_id.as_str(), temporary_index, title],
+            )
+            .map_err(|error| storage("creating the split chapter", error))?;
+        for (offset, sentence) in sentences.iter().skip(split).enumerate() {
+            transaction
+                .execute(
+                    r#"UPDATE sentences SET chapter_id = ?1, "index" = ?2 WHERE id = ?3"#,
+                    params![new_id.as_str(), offset as i64, sentence.id.as_str()],
+                )
+                .map_err(|error| storage("moving a split sentence", error))?;
+        }
+        let mut ordered: Vec<Id> = chapters.iter().map(|chapter| chapter.id.clone()).collect();
+        ordered.insert(position + 1, new_id.clone());
+        renumber_chapters(&transaction, &book_id, &ordered)?;
+        transaction
+            .commit()
+            .map_err(|error| storage("committing a chapter split", error))?;
+        Ok(new_id)
+    }
+
+    // --- casting ---------------------------------------------------------
+
+    /// Assigns a voice override to a chapter, or clears it with None.
+    pub fn set_chapter_voice(
+        &mut self,
+        chapter_id: &Id,
+        voice: Option<&str>,
+    ) -> Result<(), CoreError> {
+        let voice = normalize_voice(voice);
+        let updated = self
+            .connection
+            .execute(
+                "UPDATE chapters SET voice_id = ?1 WHERE id = ?2",
+                params![voice, chapter_id.as_str()],
+            )
+            .map_err(|error| storage("saving a chapter voice", error))?;
+        if updated == 0 {
+            return Err(CoreError::NotFound(format!("chapter {chapter_id}")));
+        }
+        Ok(())
+    }
+
+    /// Returns the chapter voice override, if any.
+    pub fn chapter_voice(&self, chapter_id: &Id) -> Result<Option<String>, CoreError> {
+        self.connection
+            .query_row(
+                "SELECT voice_id FROM chapters WHERE id = ?1",
+                params![chapter_id.as_str()],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| storage("reading a chapter voice", error))?
+            .ok_or_else(|| CoreError::NotFound(format!("chapter {chapter_id}")))
+    }
+
+    /// Assigns a voice override to a sentence, or clears it with None.
+    pub fn set_sentence_voice(
+        &mut self,
+        sentence_id: &Id,
+        voice: Option<&str>,
+    ) -> Result<(), CoreError> {
+        let voice = normalize_voice(voice);
+        let updated = self
+            .connection
+            .execute(
+                "UPDATE sentences SET voice_id = ?1 WHERE id = ?2",
+                params![voice, sentence_id.as_str()],
+            )
+            .map_err(|error| storage("saving a sentence voice", error))?;
+        if updated == 0 {
+            return Err(CoreError::NotFound(format!("sentence {sentence_id}")));
+        }
+        Ok(())
+    }
+
+    /// Sentence voice overrides in a chapter, in reading order.
+    pub fn sentence_voice_overrides(
+        &self,
+        chapter_id: &Id,
+    ) -> Result<Vec<(Id, String)>, CoreError> {
+        let mut statement = self
+            .connection
+            .prepare(
+                r#"SELECT id, voice_id FROM sentences
+                   WHERE chapter_id = ?1 AND voice_id IS NOT NULL ORDER BY "index""#,
+            )
+            .map_err(|error| storage("preparing the sentence voice list", error))?;
+        let rows = statement
+            .query_map(params![chapter_id.as_str()], |row| {
+                Ok((Id::from(row.get::<_, String>(0)?), row.get::<_, String>(1)?))
+            })
+            .map_err(|error| storage("listing sentence voices", error))?;
+        collect(rows)
+    }
+
+    /// Returns one sentence's voice override, if any.
+    pub fn sentence_voice(&self, sentence_id: &Id) -> Result<Option<String>, CoreError> {
+        self.connection
+            .query_row(
+                "SELECT voice_id FROM sentences WHERE id = ?1",
+                params![sentence_id.as_str()],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| storage("reading a sentence voice", error))?
+            .ok_or_else(|| CoreError::NotFound(format!("sentence {sentence_id}")))
+    }
+
+    /// Sets the automatic dialogue voice for a book, or clears it with None.
+    pub fn set_dialogue_voice(
+        &mut self,
+        book_id: &Id,
+        voice: Option<&str>,
+    ) -> Result<(), CoreError> {
+        if self.get_book(book_id)?.is_none() {
+            return Err(CoreError::NotFound(format!("book {book_id}")));
+        }
+        match normalize_voice(voice) {
+            Some(voice) => {
+                self.connection
+                    .execute(
+                        "INSERT INTO book_casting (book_id, dialogue_voice) VALUES (?1, ?2)
+                         ON CONFLICT(book_id) DO UPDATE SET dialogue_voice = excluded.dialogue_voice",
+                        params![book_id.as_str(), voice],
+                    )
+                    .map_err(|error| storage("saving the dialogue voice", error))?;
+            }
+            None => {
+                self.connection
+                    .execute(
+                        "DELETE FROM book_casting WHERE book_id = ?1",
+                        params![book_id.as_str()],
+                    )
+                    .map_err(|error| storage("clearing the dialogue voice", error))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Returns the dialogue voice configured for a book.
+    pub fn dialogue_voice(&self, book_id: &Id) -> Result<Option<String>, CoreError> {
+        self.connection
+            .query_row(
+                "SELECT dialogue_voice FROM book_casting WHERE book_id = ?1",
+                params![book_id.as_str()],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| storage("reading the dialogue voice", error))
+    }
+
     // --- jobs ------------------------------------------------------------
 
     pub fn insert_job(&mut self, job: &Job) -> Result<(), CoreError> {
@@ -736,6 +1205,37 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     }
 }
 
+fn renumber_chapters(
+    transaction: &rusqlite::Transaction<'_>,
+    book_id: &Id,
+    ordered: &[Id],
+) -> Result<(), CoreError> {
+    for (position, id) in ordered.iter().enumerate() {
+        transaction
+            .execute(
+                r#"UPDATE chapters SET "index" = ?1 WHERE book_id = ?2 AND id = ?3"#,
+                params![-(position as i64) - 1, book_id.as_str(), id.as_str()],
+            )
+            .map_err(|error| storage("staging a chapter index", error))?;
+    }
+    for (position, id) in ordered.iter().enumerate() {
+        transaction
+            .execute(
+                r#"UPDATE chapters SET "index" = ?1 WHERE id = ?2"#,
+                params![position as i64, id.as_str()],
+            )
+            .map_err(|error| storage("updating a chapter index", error))?;
+    }
+    Ok(())
+}
+
+fn normalize_voice(voice: Option<&str>) -> Option<String> {
+    voice
+        .map(str::trim)
+        .filter(|voice| !voice.is_empty())
+        .map(str::to_owned)
+}
+
 fn column_exists(connection: &Connection, table: &str, column: &str) -> Result<bool, CoreError> {
     let mut statement = connection
         .prepare(&format!("PRAGMA table_info({table})"))
@@ -910,7 +1410,7 @@ mod tests {
             .connection
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 2);
+        assert_eq!(version, 4);
     }
 
     #[test]
@@ -1144,6 +1644,171 @@ mod tests {
         let store = Store::open(&path).unwrap();
         assert_eq!(store.list_books().unwrap().len(), 1);
         assert_eq!(store.list_books().unwrap()[0].title, "Cien años de soledad");
+    }
+
+    #[test]
+    fn stores_chapter_sentence_and_dialogue_voice_overrides() {
+        let mut store = Store::open_in_memory().unwrap();
+        let book = sample_book("book-1", "hash-1");
+        store.insert_book(&book, &sample_chapters(), "es").unwrap();
+        let chapters = store.chapters(&book.id).unwrap();
+        let sentences = store.sentences(&chapters[0].id).unwrap();
+        assert_eq!(store.chapter_voice(&chapters[0].id).unwrap(), None);
+        assert_eq!(store.dialogue_voice(&book.id).unwrap(), None);
+
+        store
+            .set_chapter_voice(&chapters[0].id, Some("  es_ES-sharvard-medium "))
+            .unwrap();
+        store
+            .set_sentence_voice(&sentences[1].id, Some("en_US-amy-low"))
+            .unwrap();
+        store
+            .set_dialogue_voice(&book.id, Some("es_MX-carlfm-x_low"))
+            .unwrap();
+        assert_eq!(
+            store.chapter_voice(&chapters[0].id).unwrap().as_deref(),
+            Some("es_ES-sharvard-medium")
+        );
+        assert_eq!(
+            store.sentence_voice(&sentences[1].id).unwrap().as_deref(),
+            Some("en_US-amy-low")
+        );
+        assert_eq!(
+            store.sentence_voice_overrides(&chapters[0].id).unwrap(),
+            vec![(sentences[1].id.clone(), "en_US-amy-low".to_owned())]
+        );
+        assert_eq!(
+            store.dialogue_voice(&book.id).unwrap().as_deref(),
+            Some("es_MX-carlfm-x_low")
+        );
+
+        store.set_chapter_voice(&chapters[0].id, None).unwrap();
+        store
+            .set_sentence_voice(&sentences[1].id, Some(" "))
+            .unwrap();
+        store.set_dialogue_voice(&book.id, None).unwrap();
+        assert_eq!(store.chapter_voice(&chapters[0].id).unwrap(), None);
+        assert_eq!(store.sentence_voice(&sentences[1].id).unwrap(), None);
+        assert_eq!(store.dialogue_voice(&book.id).unwrap(), None);
+        assert!(matches!(
+            store
+                .set_chapter_voice(&Id::from("missing"), Some("voice"))
+                .unwrap_err(),
+            CoreError::NotFound(_)
+        ));
+        assert!(matches!(
+            store
+                .set_dialogue_voice(&Id::from("missing"), Some("voice"))
+                .unwrap_err(),
+            CoreError::NotFound(_)
+        ));
+    }
+
+    #[test]
+    fn stores_pronunciations_and_updates_duplicates() {
+        let mut store = Store::open_in_memory().unwrap();
+        let book = sample_book("book-1", "hash-1");
+        store.insert_book(&book, &sample_chapters(), "es").unwrap();
+        let created = store
+            .set_pronunciation(&book.id, " Worcester ", " Wúster ")
+            .unwrap();
+        assert_eq!(created.pattern, "Worcester");
+        assert_eq!(created.replacement, "Wúster");
+        let updated = store
+            .set_pronunciation(&book.id, "Worcester", "Wóster")
+            .unwrap();
+        assert_eq!(updated.id, created.id);
+        assert_eq!(updated.replacement, "Wóster");
+        store
+            .set_pronunciation(&book.id, "García", "Garsía")
+            .unwrap();
+        let entries = store.pronunciations(&book.id).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].pattern, "García");
+        assert_eq!(entries[1].pattern, "Worcester");
+        assert!(store.remove_pronunciation(&book.id, "Worcester").unwrap());
+        assert!(!store.remove_pronunciation(&book.id, "Worcester").unwrap());
+        assert_eq!(store.pronunciations(&book.id).unwrap().len(), 1);
+        assert!(store.set_pronunciation(&book.id, " ", "x").is_err());
+        assert!(store.set_pronunciation(&book.id, "x", " ").is_err());
+        assert!(matches!(
+            store
+                .set_pronunciation(&Id::from("missing"), "x", "y")
+                .unwrap_err(),
+            CoreError::NotFound(_)
+        ));
+    }
+
+    #[test]
+    fn reorders_merges_and_splits_chapters() {
+        let mut store = Store::open_in_memory().unwrap();
+        let book = sample_book("book-1", "hash-1");
+        store.insert_book(&book, &sample_chapters(), "es").unwrap();
+        let chapters = store.chapters(&book.id).unwrap();
+        let order: Vec<Id> = chapters.iter().map(|c| c.id.clone()).rev().collect();
+        store.reorder_chapters(&book.id, &order).unwrap();
+        let reordered = store.chapters(&book.id).unwrap();
+        assert_eq!(reordered[0].id, chapters[1].id);
+        assert_eq!(reordered[0].index, 0);
+        assert_eq!(reordered[1].id, chapters[0].id);
+        assert_eq!(reordered[1].index, 1);
+        assert!(store.reorder_chapters(&book.id, &order[..1]).is_err());
+        store
+            .reorder_chapters(&book.id, &[chapters[0].id.clone(), chapters[1].id.clone()])
+            .unwrap();
+
+        let merged = store.merge_with_next(&chapters[0].id).unwrap();
+        assert_eq!(merged, chapters[0].id);
+        let after_merge = store.chapters(&book.id).unwrap();
+        assert_eq!(after_merge.len(), 1);
+        assert_eq!(store.sentences(&merged).unwrap().len(), 4);
+        assert_eq!(store.sentences(&merged).unwrap()[3].text, "Una sola frase.");
+        let indexes: Vec<u32> = store
+            .sentences(&merged)
+            .unwrap()
+            .iter()
+            .map(|s| s.index)
+            .collect();
+        assert_eq!(indexes, vec![0, 1, 2, 3]);
+        assert!(store.merge_with_next(&merged).is_err());
+
+        let new_id = store.split_chapter(&merged, 2, "Parte dos").unwrap();
+        let after_split = store.chapters(&book.id).unwrap();
+        assert_eq!(after_split.len(), 2);
+        assert_eq!(after_split[0].id, merged);
+        assert_eq!(after_split[1].id, new_id);
+        assert_eq!(after_split[1].title, "Parte dos");
+        assert_eq!(after_split[1].index, 1);
+        assert_eq!(store.sentences(&merged).unwrap().len(), 2);
+        let tail = store.sentences(&new_id).unwrap();
+        assert_eq!(tail.len(), 2);
+        assert_eq!(tail[1].text, "Una sola frase.");
+        assert_eq!(tail[1].index, 1);
+        assert!(store.split_chapter(&merged, 0, "x").is_err());
+        assert!(store.split_chapter(&merged, 2, "x").is_err());
+        assert!(store.split_chapter(&merged, 1, " ").is_err());
+    }
+
+    #[test]
+    fn reports_chapter_changes_for_the_diff_view() {
+        let mut store = Store::open_in_memory().unwrap();
+        let book = sample_book("book-1", "hash-1");
+        store.insert_book(&book, &sample_chapters(), "es").unwrap();
+        let chapter = store.chapters(&book.id).unwrap().remove(0);
+        let sentences = store.sentences(&chapter.id).unwrap();
+        store
+            .update_chapter_title(&chapter.id, "Uno corregido")
+            .unwrap();
+        store
+            .update_sentence_text(&sentences[1].id, "Luego volvió.")
+            .unwrap();
+        let changes = store.chapter_changes(&chapter.id).unwrap();
+        assert_eq!(changes.title_current, "Uno corregido");
+        assert_eq!(changes.title_original.as_deref(), Some("Uno"));
+        assert_eq!(changes.sentences.len(), 1);
+        assert_eq!(changes.sentences[0].index, 1);
+        assert_eq!(changes.sentences[0].original, "Luego se fue.");
+        assert_eq!(changes.sentences[0].current, "Luego volvió.");
     }
 
     #[test]

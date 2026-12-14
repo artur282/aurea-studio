@@ -97,6 +97,16 @@ pub struct Job {
     pub updated_at: String,
 }
 
+/// One pronunciation rewrite: `pattern` is matched case-insensitively on
+/// whole words and replaced with `replacement` in the spoken text only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pronunciation {
+    pub id: Id,
+    pub book_id: Id,
+    pub pattern: String,
+    pub replacement: String,
+}
+
 /// Per-chapter state of a conversion job.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct JobChapter {

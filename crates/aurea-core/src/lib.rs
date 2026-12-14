@@ -13,7 +13,8 @@ pub use id::Id;
 pub use job::{transition, JobStatus};
 pub use marks::{BookMarks, ChapterMarks, SentenceMark, MARKS_VERSION};
 pub use model::{
-    Book, Chapter, Cover, ImportedBook, ImportedChapter, Job, JobChapter, Sentence, Voice,
+    Book, Chapter, Cover, ImportedBook, ImportedChapter, Job, JobChapter, Pronunciation, Sentence,
+    Voice,
 };
 
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
