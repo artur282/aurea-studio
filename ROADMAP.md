@@ -37,6 +37,9 @@
 - [x] Post-v1: chapter reorder, merge and split with an original-vs-current diff view, CLI `chapters` and editor controls (issue #34; ADR 0023).
 - [x] Post-v1: background audio with sidechain ducking, CLI flags, editor settings and metadata, keeping chapter caches speech-only (issue #35; ADR 0024).
 - [x] Post-v1: OCR for image-only pages in mixed PDFs while text pages stay untouched (issue #36; ADR 0025).
+- [x] Post-v1: Pressing Room desktop UX/UI redesign with procedural book jackets, production-docket controls, proofing desk, casting directory, press log and studio ledger (issue #38; ADR 0026).
+- [x] Post-v1: automated visual regression snapshots for the egui desktop shell, with accessibility checks and CI software-Vulkan support (issue #37).
+- [x] Post-v1: document unsigned macOS as final; Developer ID/notarization is not planned (issue #39).
 
 ## Next
 
@@ -46,17 +49,16 @@
 
 - The release artifacts target Ubuntu 24.04 (the CI runner glibc floor); older distributions need a source build.
 - FFmpeg remains a system dependency; a static build can be selected with `AUREA_FFMPEG`.
-- macOS and Windows installers are unsigned unless the signing secrets are configured; Gatekeeper/SmartScreen warnings remain in the unsigned build.
+- macOS builds are intentionally unsigned (Developer ID/notarization is not planned); the Windows installer uses a self-signed test certificate and still triggers SmartScreen.
 - The update check is manual and report-only; there is no automatic download or installation.
 - MCP `convert_book` blocks the stdio server while it runs; acceptable for a local single-user server in v1.
 - PDF imports the text layer and OCR covers pages with no text layer, including image-only pages of mixed PDFs. Complex layouts may need manual chapter review.
-- The desktop shell has no automated visual test: model and services are tested, and visual QA is manual through `computer-use-linux`.
 - Android sidecar export still matches the imported source book, so heavily edited or restructured books should use M4B/MP3 export or a re-import.
 - AI helpers are optional and exposed through the provider CLI (`providers`, `models`, `chat`); conversion never calls a model.
 
 ## Later
 
-- [ ] Configure Developer ID/notarization and Authenticode certificates.
+- [ ] Replace the self-signed Windows test certificate with a CA-issued Authenticode certificate.
 
 ## Out of scope for v1
 
