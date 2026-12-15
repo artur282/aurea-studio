@@ -177,7 +177,7 @@ dependencies = [
 
 [[package]]
 name = "ai-core"
-version = "1.11.0"
+version = "1.12.0"
 dependencies = [
  "async-trait",
  "keyring",
@@ -520,7 +520,7 @@ dependencies = [
 
 [[package]]
 name = "aurea-core"
-version = "1.11.0"
+version = "1.12.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -531,7 +531,7 @@ dependencies = [
 
 [[package]]
 name = "aurea-import"
-version = "1.11.0"
+version = "1.12.0"
 dependencies = [
  "aurea-core",
  "lopdf",
@@ -546,7 +546,7 @@ dependencies = [
 
 [[package]]
 name = "aurea-mcp"
-version = "1.11.0"
+version = "1.12.0"
 dependencies = [
  "aurea-core",
  "aurea-pipeline",
@@ -559,7 +559,7 @@ dependencies = [
 
 [[package]]
 name = "aurea-pipeline"
-version = "1.11.0"
+version = "1.12.0"
 dependencies = [
  "aurea-core",
  "aurea-import",
@@ -575,7 +575,7 @@ dependencies = [
 
 [[package]]
 name = "aurea-store"
-version = "1.11.0"
+version = "1.12.0"
 dependencies = [
  "aurea-core",
  "rusqlite",
@@ -586,7 +586,7 @@ dependencies = [
 
 [[package]]
 name = "aurea-studio"
-version = "1.11.0"
+version = "1.12.0"
 dependencies = [
  "ai-core",
  "aurea-core",
@@ -608,7 +608,7 @@ dependencies = [
 
 [[package]]
 name = "aurea-tts"
-version = "1.11.0"
+version = "1.12.0"
 dependencies = [
  "aurea-core",
  "serde",
@@ -619,7 +619,7 @@ dependencies = [
 
 [[package]]
 name = "aurea-ui"
-version = "1.11.0"
+version = "1.12.0"
 dependencies = [
  "aurea-core",
  "aurea-pipeline",
@@ -633,7 +633,7 @@ dependencies = [
 
 [[package]]
 name = "aurea-voices"
-version = "1.11.0"
+version = "1.12.0"
 dependencies = [
  "aurea-core",
  "aurea-tts",
@@ -2870,7 +2870,7 @@ checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
 name = "mcp-kit"
-version = "1.11.0"
+version = "1.12.0"
 dependencies = [
  "serde",
  "serde_json",
