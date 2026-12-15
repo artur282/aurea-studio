@@ -29,13 +29,14 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: OCR dependencies
+      - name: OCR and software Vulkan dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y poppler-utils tesseract-ocr tesseract-ocr-eng
+          sudo apt-get install -y poppler-utils tesseract-ocr tesseract-ocr-eng mesa-vulkan-drivers libvulkan1
       - name: Tests
         env:
           AUREA_OCR_TESTS: "1"
+          WGPU_BACKEND: vulkan
         run: cargo test --workspace
       - name: Release build
         run: cargo build --release -p aurea-studio

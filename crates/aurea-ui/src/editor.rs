@@ -68,6 +68,15 @@ impl ChapterEditor {
         self.book_id.as_ref()
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_pane_for_test(&mut self, pane: u8) {
+        self.pane = Some(match pane {
+            1 => EditorPane::Diff,
+            2 => EditorPane::Pronounce,
+            _ => EditorPane::Text,
+        });
+    }
+
     /// Loads the book and opens the editor on its first chapter.
     pub fn open(&mut self, workspace: &Workspace, book: &Book) {
         self.open = true;

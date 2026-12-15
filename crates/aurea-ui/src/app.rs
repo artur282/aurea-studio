@@ -1981,3 +1981,5 @@ impl StudioApp {
     }
 }
 
+#[cfg(test)]
+mod visual_tests;

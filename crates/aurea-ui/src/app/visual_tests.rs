@@ -1,0 +1,416 @@
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use aurea_core::{Book, Id, ImportedChapter, Job, JobStatus};
+use aurea_pipeline::waveform::Waveform;
+use aurea_pipeline::{Theme, Workspace};
+use aurea_voices::{CatalogEntry, CatalogFile, CatalogLanguage, VoiceCatalog};
+use eframe::egui;
+use egui_kittest::kittest::Queryable;
+use egui_kittest::{Harness, SnapshotOptions};
+
+use super::{Action, StudioApp, Tab};
+use crate::theme;
+
+const WINDOW: [f32; 2] = [1000.0, 660.0];
+
+fn snapshot_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots")
+}
+
+fn snapshot(harness: &mut Harness<'_, StudioApp>, name: &str) {
+    harness.run();
+    let options = SnapshotOptions::new().output_path(snapshot_dir());
+    harness.snapshot_options(name, &options);
+}
+
+fn build_harness(app: StudioApp, dark: bool) -> Harness<'static, StudioApp> {
+    build_harness_with_size(app, dark, WINDOW)
+}
+
+fn build_harness_with_size(
+    app: StudioApp,
+    dark: bool,
+    size: [f32; 2],
+) -> Harness<'static, StudioApp> {
+    Harness::builder()
+        .with_size(size)
+        .with_pixels_per_point(1.0)
+        .with_theme(if dark {
+            egui::Theme::Dark
+        } else {
+            egui::Theme::Light
+        })
+        .with_max_steps(16)
+        .with_context_setup(move |ctx| {
+            theme::install_fonts(ctx);
+            theme::apply(ctx, dark);
+        })
+        .build_ui_state(
+            |ui, app: &mut StudioApp| {
+                app.render(ui);
+            },
+            app,
+        )
+}
+
+fn fixture_root(name: &str) -> PathBuf {
+    let root = std::env::temp_dir().join(format!("aurea-studio-visual-{name}"));
+    let _ = std::fs::remove_dir_all(&root);
+    root
+}
+
+fn install_voice(workspace: &Workspace, id: &str) {
+    let dir = workspace.voices_dir().join(id);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("voice.onnx"), b"stub").unwrap();
+    std::fs::write(
+        dir.join("voice.onnx.json"),
+        r#"{"audio":{"sample_rate":22050}}"#,
+    )
+    .unwrap();
+}
+
+fn fake_piper(workspace: &Workspace) {
+    let dir = workspace.bin_dir().join("piper");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("piper");
+    std::fs::write(&path, b"#!/bin/sh\nexit 0\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(&path, permissions).unwrap();
+    }
+}
+
+fn book(
+    id: &str,
+    title: &str,
+    author: &str,
+    language: &str,
+    source: &str,
+    created_at: &str,
+) -> Book {
+    Book {
+        id: Id::from(id),
+        title: title.to_owned(),
+        author: Some(author.to_owned()),
+        language: Some(language.to_owned()),
+        cover_path: None,
+        source_path: PathBuf::from(format!("/fixture/{source}")),
+        source_hash: format!("hash-{id}"),
+        created_at: created_at.to_owned(),
+        updated_at: created_at.to_owned(),
+    }
+}
+
+fn seed_populated(workspace: &Workspace) {
+    install_voice(workspace, "es_ES-sharvard-medium");
+    install_voice(workspace, "es_ES-davefx-medium");
+    install_voice(workspace, "en_US-ryan-high");
+    fake_piper(workspace);
+
+    let books = [
+        book(
+            "book-faros",
+            "La ciudad de los faros",
+            "Marta Ocampo",
+            "es",
+            "la-ciudad-de-los-faros.epub",
+            "2026-12-12T10:00:00.000Z",
+        ),
+        book(
+            "book-invierno",
+            "Cuaderno de invierno",
+            "Ivo Serrat",
+            "es",
+            "cuaderno-de-invierno.pdf",
+            "2026-12-11T10:00:00.000Z",
+        ),
+        book(
+            "book-sal",
+            "El mapa de sal",
+            "Nora Vidal",
+            "es",
+            "el-mapa-de-sal.epub",
+            "2026-12-10T10:00:00.000Z",
+        ),
+        book(
+            "book-sur",
+            "Cartas del sur",
+            "León Arana",
+            "es",
+            "cartas-del-sur.epub",
+            "2026-12-09T10:00:00.000Z",
+        ),
+    ];
+
+    let mut store = workspace.open_store().unwrap();
+    for (index, item) in books.iter().enumerate() {
+        let chapters = vec![
+            ImportedChapter {
+                title: "El puerto".to_owned(),
+                paragraphs: vec![
+                    "La niebla cubría el muelle antes del amanecer. Nadie recordaba un invierno tan quieto.".to_owned(),
+                    "Marta encendió la lámpara del faro y contó las barcas que volvían.".to_owned(),
+                ],
+            },
+            ImportedChapter {
+                title: "La carta".to_owned(),
+                paragraphs: vec![
+                    "Dentro del sobre había un mapa dibujado a mano.".to_owned(),
+                    "Cada línea llevaba un nombre y una fecha imposible.".to_owned(),
+                ],
+            },
+            ImportedChapter {
+                title: "Marea baja".to_owned(),
+                paragraphs: vec![
+                    "Al mediodía el agua descubrió la escalera de piedra.".to_owned(),
+                    "Bajaron sin hablar, contando cada escalón.".to_owned(),
+                ],
+            },
+        ];
+        store.insert_book(item, &chapters, "es").unwrap();
+        if index == 0 {
+            let chapter_rows = store.chapters(&item.id).unwrap();
+            let sentences = store.sentences(&chapter_rows[0].id).unwrap();
+            store
+                .update_chapter_title(&chapter_rows[0].id, "El puerto (revisado)")
+                .unwrap();
+            store
+                .update_sentence_text(
+                    &sentences[0].id,
+                    "La niebla cubría el muelle mucho antes del amanecer.",
+                )
+                .unwrap();
+            store.set_pronunciation(&item.id, "faro", "fáro").unwrap();
+            store
+                .set_chapter_voice(&chapter_rows[0].id, Some("es_ES-sharvard-medium"))
+                .unwrap();
+            store
+                .set_dialogue_voice(&item.id, Some("es_ES-davefx-medium"))
+                .unwrap();
+            let _ = sentences;
+        }
+    }
+
+    let completed_dir = workspace.root().join("converted").join("book-faros");
+    std::fs::create_dir_all(&completed_dir).unwrap();
+    std::fs::write(completed_dir.join("book.opus"), b"opus").unwrap();
+    let jobs = [
+        Job {
+            id: Id::from("job-completed"),
+            book_id: Id::from("book-faros"),
+            voice_id: "es_ES-sharvard-medium".to_owned(),
+            speed: 1.0,
+            status: JobStatus::Completed,
+            progress: 1.0,
+            output_dir: completed_dir,
+            error: None,
+            created_at: "2026-12-12T10:20:00.000Z".to_owned(),
+            updated_at: "2026-12-12T10:32:00.000Z".to_owned(),
+        },
+        Job {
+            id: Id::from("job-paused"),
+            book_id: Id::from("book-invierno"),
+            voice_id: "es_ES-davefx-medium".to_owned(),
+            speed: 1.05,
+            status: JobStatus::Paused,
+            progress: 0.46,
+            output_dir: workspace.root().join("converted").join("book-invierno"),
+            error: None,
+            created_at: "2026-12-12T09:40:00.000Z".to_owned(),
+            updated_at: "2026-12-12T09:52:00.000Z".to_owned(),
+        },
+        Job {
+            id: Id::from("job-failed"),
+            book_id: Id::from("book-sal"),
+            voice_id: "en_US-ryan-high".to_owned(),
+            speed: 1.0,
+            status: JobStatus::Failed,
+            progress: 0.18,
+            output_dir: workspace.root().join("converted").join("book-sal"),
+            error: Some("missing piper".to_owned()),
+            created_at: "2026-12-11T18:10:00.000Z".to_owned(),
+            updated_at: "2026-12-11T18:12:00.000Z".to_owned(),
+        },
+    ];
+    for job in &jobs {
+        store.insert_job(job).unwrap();
+    }
+}
+
+fn sample_catalog() -> VoiceCatalog {
+    let mut entries = BTreeMap::new();
+    let voices = [
+        ("es_ES-davefx-medium", "es", "ES", "medium", 61_000_000_u64),
+        (
+            "es_ES-sharvard-medium",
+            "es",
+            "ES",
+            "medium",
+            60_400_000_u64,
+        ),
+        ("es_ES-carlfm-x_low", "es", "ES", "x_low", 20_200_000_u64),
+        ("en_US-ryan-high", "en", "US", "high", 109_000_000_u64),
+        ("en_US-amy-medium", "en", "US", "medium", 63_200_000_u64),
+        ("fr_FR-upmc-medium", "fr", "FR", "medium", 64_100_000_u64),
+    ];
+    for (key, code, region, quality, size) in voices {
+        let files = BTreeMap::from([
+            (
+                format!("{key}.onnx"),
+                CatalogFile {
+                    size_bytes: size,
+                    md5_digest: String::new(),
+                },
+            ),
+            (
+                format!("{key}.onnx.json"),
+                CatalogFile {
+                    size_bytes: 4_200,
+                    md5_digest: String::new(),
+                },
+            ),
+        ]);
+        entries.insert(
+            key.to_owned(),
+            CatalogEntry {
+                key: key.to_owned(),
+                name: key.split('-').nth(1).unwrap_or(key).to_owned(),
+                quality: quality.to_owned(),
+                num_speakers: 1,
+                aliases: Vec::new(),
+                language: CatalogLanguage {
+                    code: code.to_owned(),
+                    family: code.to_owned(),
+                    region: region.to_owned(),
+                    name_native: String::new(),
+                    name_english: String::new(),
+                },
+                files,
+            },
+        );
+    }
+    VoiceCatalog { entries }
+}
+
+fn populated_app() -> StudioApp {
+    populated_app_named("populated")
+}
+
+fn populated_app_named(name: &str) -> StudioApp {
+    let root = fixture_root(name);
+    let workspace = Workspace::from_root(root.join("data"));
+    seed_populated(&workspace);
+    let mut app = StudioApp::new(workspace);
+    app.settings.theme = Theme::Light;
+    app.applied_theme = Theme::System;
+    app.applied_dark = None;
+    app.catalog = Some(sample_catalog());
+    app
+}
+
+#[test]
+fn renders_pressing_room_snapshots() {
+    let app = populated_app();
+    let mut harness = build_harness(app, false);
+    snapshot(&mut harness, "library");
+
+    harness.state_mut().tab = Tab::Voices;
+    snapshot(&mut harness, "voices");
+
+    harness.state_mut().tab = Tab::Jobs;
+    snapshot(&mut harness, "jobs");
+
+    harness.state_mut().tab = Tab::Settings;
+    snapshot(&mut harness, "settings");
+
+    harness.state_mut().tab = Tab::Library;
+    harness.state_mut().settings.theme = Theme::Dark;
+    harness.state_mut().applied_dark = None;
+    snapshot(&mut harness, "library-dark");
+
+    harness.state_mut().settings.theme = Theme::Light;
+    harness.state_mut().applied_dark = None;
+    let book_id = harness.state().model.books[0].id.to_string();
+    harness.state_mut().apply(Action::EditText { book_id });
+    snapshot(&mut harness, "editor-text");
+
+    harness.state_mut().editor.set_pane_for_test(1);
+    snapshot(&mut harness, "editor-changes");
+
+    harness.state_mut().editor.set_pane_for_test(2);
+    snapshot(&mut harness, "editor-pronunciation");
+    drop(harness);
+
+    let _ = std::fs::remove_dir_all(fixture_root("populated"));
+}
+
+#[test]
+fn renders_empty_library_snapshot() {
+    let root = fixture_root("empty");
+    let workspace = Workspace::from_root(root.join("data"));
+    let mut app = StudioApp::new(workspace);
+    app.settings.theme = Theme::Light;
+    app.applied_theme = Theme::System;
+    app.applied_dark = None;
+    let mut harness = build_harness(app, false);
+    snapshot(&mut harness, "library-empty");
+    let _ = std::fs::remove_dir_all(fixture_root("empty"));
+}
+
+#[test]
+fn renders_mastering_snapshot() {
+    let mut app = populated_app_named("mastering");
+    let book_id = app.model.books[0].id.to_string();
+    app.waveform = Some((
+        book_id,
+        Waveform {
+            version: 1,
+            duration_ms: 126_000,
+            buckets: (0..96)
+                .map(|index| (70 + ((index * 53 + 17) % 170)) as u8)
+                .collect(),
+            source_bytes: 0,
+            source_modified: 0,
+        },
+    ));
+    let mut harness = build_harness_with_size(app, false, [1000.0, 1040.0]);
+    snapshot(&mut harness, "library-mastering");
+    drop(harness);
+    let _ = std::fs::remove_dir_all(fixture_root("mastering"));
+}
+
+#[test]
+fn navigation_tabs_are_accessible_and_clickable() {
+    let app = populated_app_named("navigation");
+    let mut harness = build_harness(app, false);
+    harness.run();
+    harness.get_by_label("VOICES").click();
+    harness.run();
+    assert_eq!(harness.state().tab, Tab::Voices);
+    harness.get_by_label("SETTINGS").click();
+    harness.run();
+    assert_eq!(harness.state().tab, Tab::Settings);
+    drop(harness);
+    let _ = std::fs::remove_dir_all(fixture_root("navigation"));
+}
+
+#[test]
+fn minimum_window_layouts_pass_accessibility_check() {
+    let app = populated_app_named("minimum");
+    let mut harness = build_harness_with_size(app, false, [780.0, 520.0]);
+    harness.run();
+    for tab in [Tab::Voices, Tab::Jobs, Tab::Settings, Tab::Library] {
+        harness.state_mut().tab = tab;
+        harness.run();
+    }
+    let book_id = harness.state().model.books[0].id.to_string();
+    harness.state_mut().apply(Action::EditText { book_id });
+    harness.run();
+    drop(harness);
+    let _ = std::fs::remove_dir_all(fixture_root("minimum"));
+}
