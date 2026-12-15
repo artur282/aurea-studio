@@ -302,35 +302,71 @@ impl ChapterEditor {
         let mut restore = false;
         let mut reconvert = false;
         let mut event: Option<EditorEvent> = None;
+        let body_height = ui.available_height().max(220.0);
 
         ui.horizontal_top(|ui| {
             ui.allocate_ui_with_layout(
-                egui::vec2(220.0, ui.available_height()),
-                egui::Layout::top_down(egui::Align::Min),
+                egui::vec2(196.0, body_height),
+                egui::Layout::top_down(egui::Align::LEFT),
                 |ui| {
-                    ui.label(theme::stamp("CHAPTERS"));
-                    egui::ScrollArea::vertical()
-                        .id_salt("chapter-editor-list")
-                        .max_height(ui.available_height() - 8.0)
+                    egui::Frame::new()
+                        .fill(p.surface_low)
+                        .stroke(egui::Stroke::new(1.0, p.outline))
+                        .inner_margin(egui::Margin::same(10))
                         .show(ui, |ui| {
-                            for (index, (number, title, edited)) in chapters.iter().enumerate() {
-                                let label = format!(
-                                    "{:02}  {}{}",
-                                    number + 1,
-                                    title,
-                                    if *edited { "  *" } else { "" }
+                            ui.set_min_width(174.0);
+                            ui.set_min_height((body_height - 22.0).max(140.0));
+                            ui.horizontal(|ui| {
+                                ui.label(theme::display("Folios", 18.0).color(p.ink));
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.label(
+                                            theme::mono(format!("{:02}", chapters.len()))
+                                                .color(p.muted)
+                                                .size(8.5),
+                                        );
+                                    },
                                 );
-                                if ui
-                                    .selectable_label(selected == index, theme::body(label))
-                                    .clicked()
-                                {
-                                    selected = index;
-                                }
-                            }
+                            });
+                            theme::hairline(ui);
+                            egui::ScrollArea::vertical()
+                                .id_salt("chapter-editor-list")
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    for (index, (number, title, edited)) in
+                                        chapters.iter().enumerate()
+                                    {
+                                        let is_selected = selected == index;
+                                        let marker = if *edited { " •" } else { "" };
+                                        let label = format!(
+                                            "{:02}  {}{}",
+                                            number + 1,
+                                            title,
+                                            marker
+                                        );
+                                        let response = ui
+                                            .selectable_label(
+                                                is_selected,
+                                                theme::body(label).size(13.0).color(
+                                                    if is_selected {
+                                                        p.on_primary
+                                                    } else {
+                                                        p.ink
+                                                    },
+                                                ),
+                                            )
+                                            .on_hover_text(title);
+                                        if response.clicked() {
+                                            selected = index;
+                                        }
+                                        ui.add_space(3.0);
+                                    }
+                                });
                         });
                 },
             );
-            ui.separator();
+            ui.add_space(12.0);
             ui.vertical(|ui| {
                 let mut move_up = false;
                 let mut move_down = false;
@@ -340,32 +376,42 @@ impl ChapterEditor {
                 let mut remove_pronunciation: Option<String> = None;
                 let mut switch_pane: Option<EditorPane> = None;
 
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(theme::stamp(format!(
-                        "CHAPTER {:02}",
-                        chapters[selected].0 + 1
-                    )));
-                    if ui.add(theme::primary_button(p, "Save")).clicked() {
-                        save = true;
+                ui.horizontal(|ui| {
+                    ui.label(
+                        theme::display(format!("Chapter {:02}", chapters[selected].0 + 1), 26.0)
+                            .color(p.ink),
+                    );
+                    if chapters[selected].2 {
+                        ui.label(theme::mono("EDITED").color(p.accent).size(8.5));
                     }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add(theme::primary_button(p, "Save & re-render"))
+                            .on_hover_text("Save and synthesize the changed chapters again")
+                            .clicked()
+                        {
+                            save = true;
+                            reconvert = true;
+                        }
+                        if ui.add(theme::ghost_button(p, "Save")).clicked() {
+                            save = true;
+                        }
+                        if ui
+                            .add_enabled(
+                                selected > 0,
+                                theme::ghost_button(p, "Restore chapter"),
+                            )
+                            .clicked()
+                        {
+                            restore = true;
+                        }
+                    });
+                });
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
                     if ui
-                        .add(theme::accent_button(p, "Save & re-render"))
-                        .clicked()
-                    {
-                        save = true;
-                        reconvert = true;
-                    }
-                    if ui
-                        .add_enabled(
-                            selected > 0,
-                            theme::ghost_button(p, "Restore chapter"),
-                        )
-                        .clicked()
-                    {
-                        restore = true;
-                    }
-                    if ui
-                        .add_enabled(selected > 0, theme::ghost_button(p, "Up"))
+                        .add_enabled(selected > 0, theme::quiet_button(p, "Up"))
                         .clicked()
                     {
                         move_up = true;
@@ -373,7 +419,7 @@ impl ChapterEditor {
                     if ui
                         .add_enabled(
                             selected + 1 < chapters.len(),
-                            theme::ghost_button(p, "Down"),
+                            theme::quiet_button(p, "Down"),
                         )
                         .clicked()
                     {
@@ -382,207 +428,386 @@ impl ChapterEditor {
                     if ui
                         .add_enabled(
                             selected + 1 < chapters.len(),
-                            theme::ghost_button(p, "Merge next"),
+                            theme::quiet_button(p, "Merge next"),
                         )
                         .clicked()
                     {
                         merge = true;
                     }
-                    if ui
-                        .add(theme::nav_chip(p, pane == EditorPane::Text, "TEXT"))
-                        .clicked()
-                    {
-                        switch_pane = Some(EditorPane::Text);
-                    }
-                    if ui
-                        .add(theme::nav_chip(p, pane == EditorPane::Diff, "CHANGES"))
-                        .clicked()
-                    {
-                        switch_pane = Some(EditorPane::Diff);
-                    }
-                    if ui
-                        .add(theme::nav_chip(
-                            p,
-                            pane == EditorPane::Pronounce,
-                            format!("PRONUNCIATION ({})", self.pronunciations.len()),
-                        ))
-                        .clicked()
-                    {
-                        switch_pane = Some(EditorPane::Pronounce);
-                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add(theme::section_tab(
+                                p,
+                                pane == EditorPane::Pronounce,
+                                format!("Pronunciation ({})", self.pronunciations.len()),
+                            ))
+                            .clicked()
+                        {
+                            switch_pane = Some(EditorPane::Pronounce);
+                        }
+                        if ui
+                            .add(theme::section_tab(
+                                p,
+                                pane == EditorPane::Diff,
+                                "Changes",
+                            ))
+                            .clicked()
+                        {
+                            switch_pane = Some(EditorPane::Diff);
+                        }
+                        if ui
+                            .add(theme::section_tab(p, pane == EditorPane::Text, "Text"))
+                            .clicked()
+                        {
+                            switch_pane = Some(EditorPane::Text);
+                        }
+                    });
                 });
-                ui.separator();
+                theme::rule(ui);
 
                 match pane {
                     EditorPane::Text => {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.title)
-                                .hint_text("Chapter title")
-                                .desired_width(f32::INFINITY),
-                        );
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(theme::mono("CHAPTER VOICE").color(p.muted));
-                            voice_combo(
-                                ui,
-                                "chapter-voice",
-                                &mut self.chapters[selected].voice,
-                                &voices,
-                            );
-                            ui.label(theme::mono("DIALOGUE VOICE").color(p.muted));
-                            voice_combo(ui, "dialogue-voice", &mut self.dialogue_voice, &voices);
-                        });
-                        ui.separator();
-                        egui::ScrollArea::vertical()
-                            .id_salt("chapter-editor-sentences")
-                            .max_height(ui.available_height() - 8.0)
+                        egui::Frame::new()
+                            .fill(p.paper)
+                            .stroke(egui::Stroke::new(1.0, p.outline))
+                            .inner_margin(egui::Margin::same(12))
                             .show(ui, |ui| {
-                                for (position, draft) in self.drafts.iter_mut().enumerate() {
+                                ui.set_min_width(ui.available_width());
+                                let title_label =
+                                    ui.label(theme::mono("CHAPTER TITLE").color(p.muted).size(8.5));
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.title)
+                                        .hint_text("Chapter title")
+                                        .desired_width(f32::INFINITY),
+                                )
+                                .labelled_by(title_label.id);
+                                ui.add_space(4.0);
+                                theme::inset_frame(ui).show(ui, |ui| {
+                                    ui.set_min_width(ui.available_width());
                                     ui.horizontal_wrapped(|ui| {
-                                        ui.label(theme::mono(format!("{:04}", position + 1)));
-                                        if draft.edited {
-                                            ui.label(theme::stamp("EDITED").color(p.terracotta));
-                                        }
-                                        voice_combo(
-                                            ui,
-                                            ("sentence-voice", position),
-                                            &mut draft.voice,
-                                            &voices,
+                                        ui.allocate_ui_with_layout(
+                                            egui::vec2(284.0, 32.0),
+                                            egui::Layout::left_to_right(egui::Align::Center),
+                                            |ui| {
+                                                let chapter_label = ui.label(
+                                                    theme::mono("CHAPTER VOICE")
+                                                        .color(p.muted)
+                                                        .size(8.5),
+                                                );
+                                                let chapter_combo = voice_combo(
+                                                    ui,
+                                                    "chapter-voice",
+                                                    &mut self.chapters[selected].voice,
+                                                    &voices,
+                                                );
+                                                chapter_combo.labelled_by(chapter_label.id);
+                                            },
                                         );
-                                        if position > 0
-                                            && ui
-                                                .add(theme::ghost_button(p, "Split here"))
-                                                .on_hover_text(
-                                                    "Start a new chapter at this sentence",
-                                                )
-                                                .clicked()
+                                        ui.allocate_ui_with_layout(
+                                            egui::vec2(284.0, 32.0),
+                                            egui::Layout::left_to_right(egui::Align::Center),
+                                            |ui| {
+                                                let dialogue_label = ui.label(
+                                                    theme::mono("DIALOGUE VOICE")
+                                                        .color(p.muted)
+                                                        .size(8.5),
+                                                );
+                                                let dialogue_combo = voice_combo(
+                                                    ui,
+                                                    "dialogue-voice",
+                                                    &mut self.dialogue_voice,
+                                                    &voices,
+                                                );
+                                                dialogue_combo.labelled_by(dialogue_label.id);
+                                            },
+                                        );
+                                    });
+                                });
+                                ui.add_space(6.0);
+                                theme::hairline(ui);
+                                egui::ScrollArea::vertical()
+                                    .id_salt("chapter-editor-sentences")
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                                        for (position, draft) in
+                                            self.drafts.iter_mut().enumerate()
                                         {
-                                            split_at = Some(position);
+                                            let mut number_id = None;
+                                            ui.horizontal(|ui| {
+                                                let number_label = ui.label(
+                                                    theme::display(
+                                                        format!("{:02}", position + 1),
+                                                        16.0,
+                                                    )
+                                                    .color(p.primary),
+                                                );
+                                                number_id = Some(number_label.id);
+                                                let _ = number_label.id;
+                                                let (marker_rect, _) = ui.allocate_exact_size(
+                                                    egui::vec2(8.0, 8.0),
+                                                    egui::Sense::hover(),
+                                                );
+                                                if draft.edited {
+                                                    ui.painter().rect_filled(
+                                                        egui::Rect::from_center_size(
+                                                            marker_rect.center(),
+                                                            egui::vec2(7.0, 7.0),
+                                                        ),
+                                                        0.0,
+                                                        p.accent,
+                                                    );
+                                                    ui.label(
+                                                        theme::mono("EDITED")
+                                                            .color(p.accent)
+                                                            .size(8.0),
+                                                    );
+                                                } else {
+                                                    ui.add_space(38.0);
+                                                }
+                                                let mut sentence_combo = voice_combo(
+                                                    ui,
+                                                    ("sentence-voice", position),
+                                                    &mut draft.voice,
+                                                    &voices,
+                                                );
+                                                if let Some(id) = number_id {
+                                                    sentence_combo = sentence_combo.labelled_by(id);
+                                                }
+                                                let _ = sentence_combo.on_hover_text(format!(
+                                                    "Voice for sentence {}",
+                                                    position + 1
+                                                ));
+                                                ui.with_layout(
+                                                    egui::Layout::right_to_left(
+                                                        egui::Align::Center,
+                                                    ),
+                                                    |ui| {
+                                                        if position > 0
+                                                            && ui
+                                                                .add(theme::quiet_button(
+                                                                    p,
+                                                                    "Split here",
+                                                                ))
+                                                                .on_hover_text(
+                                                                    "Start a new chapter at this sentence",
+                                                                )
+                                                                .clicked()
+                                                        {
+                                                            split_at = Some(position);
+                                                        }
+                                                    },
+                                                );
+                                            });
+                                            if let Some(original) = &draft.original {
+                                                if original != &draft.text {
+                                                    ui.add_space(1.0);
+                                                    ui.label(
+                                                        theme::mono(format!("was: {original}"))
+                                                            .color(p.muted)
+                                                            .size(9.0)
+                                                            .strikethrough(),
+                                                    );
+                                                    ui.add_space(1.0);
+                                                }
+                                            }
+                                            let mut edit = ui.add(
+                                                egui::TextEdit::multiline(&mut draft.text)
+                                                    .desired_rows(2)
+                                                    .desired_width(f32::INFINITY),
+                                            );
+                                            if let Some(id) = number_id {
+                                                edit = edit.labelled_by(id);
+                                            }
+                                            let _ = edit;
+                                            ui.add_space(5.0);
+                                            theme::hairline(ui);
                                         }
                                     });
-                                    if let Some(original) = &draft.original {
-                                        if original != &draft.text {
-                                            ui.label(
-                                                theme::mono(format!("was: {original}"))
-                                                    .color(p.muted)
-                                                    .strikethrough(),
-                                            );
-                                        }
-                                    }
-                                    ui.add(
-                                        egui::TextEdit::multiline(&mut draft.text)
-                                            .desired_rows(2)
-                                            .desired_width(f32::INFINITY),
-                                    );
-                                    ui.add_space(6.0);
-                                }
                             });
                     }
                     EditorPane::Diff => {
-                        egui::ScrollArea::vertical()
-                            .id_salt("chapter-editor-diff")
-                            .max_height(ui.available_height() - 8.0)
+                        egui::Frame::new()
+                            .fill(p.paper)
+                            .stroke(egui::Stroke::new(1.0, p.outline))
+                            .inner_margin(egui::Margin::same(12))
                             .show(ui, |ui| {
-                                let mut any = false;
-                                if let Some(original) = &self.title_original {
-                                    if original != &self.title {
-                                        any = true;
-                                        ui.label(theme::stamp("TITLE"));
-                                        ui.label(
-                                            theme::body(original.clone())
-                                                .color(p.terracotta)
-                                                .strikethrough(),
-                                        );
-                                        ui.label(theme::body(self.title.clone()).color(p.ink));
-                                        ui.add_space(8.0);
-                                    }
-                                }
-                                for (position, draft) in self.drafts.iter().enumerate() {
-                                    if let Some(original) = &draft.original {
-                                        if original == &draft.text {
-                                            continue;
+                                ui.set_min_width(ui.available_width());
+                                egui::ScrollArea::vertical()
+                                    .id_salt("chapter-editor-diff")
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                                        let mut any = false;
+                                        if let Some(original) = &self.title_original {
+                                            if original != &self.title {
+                                                any = true;
+                                                ui.label(
+                                                    theme::mono("TITLE")
+                                                        .color(p.muted)
+                                                        .size(8.5),
+                                                );
+                                                ui.label(
+                                                    theme::body(original.clone())
+                                                        .color(p.accent)
+                                                        .size(13.0)
+                                                        .strikethrough(),
+                                                );
+                                                ui.label(
+                                                    theme::body(self.title.clone())
+                                                        .color(p.ink),
+                                                );
+                                                theme::hairline(ui);
+                                                ui.add_space(6.0);
+                                            }
                                         }
-                                        any = true;
-                                        ui.label(theme::stamp(format!(
-                                            "SENTENCE {:04}",
-                                            position + 1
-                                        )));
-                                        ui.label(
-                                            theme::body(original.clone())
-                                                .color(p.terracotta)
-                                                .strikethrough(),
-                                        );
-                                        ui.label(theme::body(draft.text.clone()).color(p.ink));
-                                        ui.add_space(8.0);
-                                    }
-                                }
-                                if !any {
-                                    ui.label(
-                                        theme::body(
-                                            "No saved changes from the imported source.",
-                                        )
-                                        .color(p.muted),
-                                    );
-                                }
+                                        for (position, draft) in self.drafts.iter().enumerate() {
+                                            if let Some(original) = &draft.original {
+                                                if original == &draft.text {
+                                                    continue;
+                                                }
+                                                any = true;
+                                                ui.label(
+                                                    theme::mono(format!(
+                                                        "SENTENCE {:02}",
+                                                        position + 1
+                                                    ))
+                                                    .color(p.muted)
+                                                    .size(8.5),
+                                                );
+                                                ui.label(
+                                                    theme::body(original.clone())
+                                                        .color(p.accent)
+                                                        .size(13.0)
+                                                        .strikethrough(),
+                                                );
+                                                ui.label(
+                                                    theme::body(draft.text.clone()).color(p.ink),
+                                                );
+                                                theme::hairline(ui);
+                                                ui.add_space(6.0);
+                                            }
+                                        }
+                                        if !any {
+                                            ui.label(
+                                                theme::body(
+                                                    "No saved changes from the imported source.",
+                                                )
+                                                .color(p.muted),
+                                            );
+                                        }
+                                    });
                             });
                     }
                     EditorPane::Pronounce => {
-                        ui.label(
-                            theme::body(
-                                "Rewrite words only for synthesis. The visible text and marks stay unchanged.",
-                            )
-                            .color(p.muted),
-                        );
-                        ui.add_space(6.0);
-                        ui.horizontal(|ui| {
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.pronounce_pattern)
-                                    .hint_text("Written form (e.g. Worcester)")
-                                    .desired_width(220.0),
-                            );
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.pronounce_replacement)
-                                    .hint_text("Spoken form (e.g. Wúster)")
-                                    .desired_width(220.0),
-                            );
-                            if ui
-                                .add_enabled(
-                                    !self.pronounce_pattern.trim().is_empty()
-                                        && !self.pronounce_replacement.trim().is_empty(),
-                                    theme::primary_button(p, "Add"),
-                                )
-                                .clicked()
-                            {
-                                add_pronunciation = true;
-                            }
-                        });
-                        ui.separator();
-                        egui::ScrollArea::vertical()
-                            .id_salt("chapter-editor-pronunciations")
-                            .max_height(ui.available_height() - 8.0)
+                        egui::Frame::new()
+                            .fill(p.paper)
+                            .stroke(egui::Stroke::new(1.0, p.outline))
+                            .inner_margin(egui::Margin::same(12))
                             .show(ui, |ui| {
-                                if self.pronunciations.is_empty() {
-                                    ui.label(
-                                        theme::body("No pronunciation entries for this book.")
-                                            .color(p.muted),
-                                    );
-                                }
-                                for entry in &self.pronunciations {
+                                ui.set_min_width(ui.available_width());
+                                ui.label(
+                                    theme::body(
+                                        "Rewrite words only for synthesis. Visible text and marks stay unchanged.",
+                                    )
+                                    .color(p.muted)
+                                    .size(13.0),
+                                );
+                                ui.add_space(6.0);
+                                theme::inset_frame(ui).show(ui, |ui| {
+                                    ui.set_min_width(ui.available_width());
                                     ui.horizontal(|ui| {
-                                        ui.label(
-                                            theme::mono(format!(
-                                                "{} -> {}",
-                                                entry.pattern, entry.replacement
-                                            ))
-                                            .color(p.ink),
+                                        let pattern_label = ui.label(
+                                            theme::mono("WRITTEN")
+                                                .color(p.muted)
+                                                .size(8.5),
                                         );
+                                        ui.add(
+                                            egui::TextEdit::singleline(
+                                                &mut self.pronounce_pattern,
+                                            )
+                                            .hint_text("Worcester")
+                                            .desired_width(190.0),
+                                        )
+                                        .labelled_by(pattern_label.id);
+                                        let spoken_label = ui.label(
+                                            theme::mono("SPOKEN")
+                                                .color(p.muted)
+                                                .size(8.5),
+                                        );
+                                        ui.add(
+                                            egui::TextEdit::singleline(
+                                                &mut self.pronounce_replacement,
+                                            )
+                                            .hint_text("Wúster")
+                                            .desired_width(190.0),
+                                        )
+                                        .labelled_by(spoken_label.id);
                                         if ui
-                                            .add(theme::ghost_button(p, "Remove"))
+                                            .add_enabled(
+                                                !self.pronounce_pattern.trim().is_empty()
+                                                    && !self
+                                                        .pronounce_replacement
+                                                        .trim()
+                                                        .is_empty(),
+                                                theme::primary_button(p, "Add"),
+                                            )
                                             .clicked()
                                         {
-                                            remove_pronunciation = Some(entry.pattern.clone());
+                                            add_pronunciation = true;
                                         }
                                     });
-                                }
+                                });
+                                ui.add_space(6.0);
+                                theme::hairline(ui);
+                                egui::ScrollArea::vertical()
+                                    .id_salt("chapter-editor-pronunciations")
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                                        if self.pronunciations.is_empty() {
+                                            ui.label(
+                                                theme::body(
+                                                    "No pronunciation entries for this book.",
+                                                )
+                                                .color(p.muted),
+                                            );
+                                        }
+                                        for entry in &self.pronunciations {
+                                            ui.horizontal(|ui| {
+                                                ui.label(
+                                                    theme::display(
+                                                        entry.pattern.clone(),
+                                                        16.0,
+                                                    )
+                                                    .color(p.ink),
+                                                );
+                                                ui.label(
+                                                    theme::mono("→").color(p.accent),
+                                                );
+                                                ui.label(
+                                                    theme::body(
+                                                        entry.replacement.clone(),
+                                                    )
+                                                    .color(p.ink),
+                                                );
+                                                ui.with_layout(
+                                                    egui::Layout::right_to_left(
+                                                        egui::Align::Center,
+                                                    ),
+                                                    |ui| {
+                                                        if ui
+                                                            .add(theme::quiet_button(
+                                                                p, "Remove",
+                                                            ))
+                                                            .clicked()
+                                                        {
+                                                            remove_pronunciation =
+                                                                Some(entry.pattern.clone());
+                                                        }
+                                                    },
+                                                );
+                                            });
+                                            theme::hairline(ui);
+                                        }
+                                    });
                             });
                     }
                 }
@@ -645,8 +870,12 @@ impl ChapterEditor {
                     }
                 }
                 if event.is_none() && !self.status.is_empty() {
-                    ui.separator();
-                    ui.label(egui::RichText::new(&self.status).small().color(p.muted));
+                    ui.add_space(4.0);
+                    ui.label(
+                        theme::mono(self.status.clone())
+                            .color(p.muted)
+                            .size(9.0),
+                    );
                 }
             });
         });
@@ -659,17 +888,18 @@ fn voice_combo(
     id: impl std::hash::Hash + std::fmt::Debug,
     selected: &mut Option<String>,
     voices: &[String],
-) {
+) -> egui::Response {
     let label = selected.as_deref().unwrap_or("Default voice").to_owned();
-    egui::ComboBox::from_id_salt(id)
-        .width(190.0)
-        .selected_text(label)
+    let combo = egui::ComboBox::from_id_salt(id)
+        .width(178.0)
+        .selected_text(theme::mono(label).color(theme::current(ui).ink))
         .show_ui(ui, |ui| {
             ui.selectable_value(selected, None, "Default voice");
             for voice in voices {
                 ui.selectable_value(selected, Some(voice.clone()), voice);
             }
         });
+    combo.response
 }
 
 #[cfg(test)]

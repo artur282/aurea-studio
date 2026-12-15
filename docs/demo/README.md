@@ -1,6 +1,6 @@
 # Demo de Aurea Studio
 
-Video de 60 segundos: [`demo.mp4`](demo.mp4).
+Video de 60 segundos (grabado con la versión v1.11.0): [`demo.mp4`](demo.mp4). Las capturas de abajo reflejan la interfaz Pressing Room actual.
 
 [![Biblioteca de Aurea Studio](library.png)](demo.mp4)
 
@@ -25,3 +25,5 @@ El video se grabó sobre X11 con `ffmpeg -f x11grab` y se controló con `compute
 
 - `library.png`: biblioteca y detalle de un libro.
 - `settings.png`: pantalla de ajustes.
+
+Las capturas se generan desde los snapshots de `crates/aurea-ui/tests/snapshots`.

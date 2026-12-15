@@ -1,6 +1,7 @@
 # ADR 0018: Compact and clarify the Papel workshop
 
 **Status:** accepted, 2026-12-12
+**Superseded for the desktop shell:** ADR 0026 replaces these desktop tokens and layout with the Pressing Room direction (2026-12-14).
 **Context:** The first Papel implementation matched the Android visual language but stacked five large cards per book, duplicated the book count and import controls, hid most actions below the fold, and made sliders and button labels hard to read.
 
 ## Decision

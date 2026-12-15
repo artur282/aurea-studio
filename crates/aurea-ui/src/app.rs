@@ -14,6 +14,7 @@ use aurea_voices::{CatalogEntry, VoiceCatalog};
 use aurea_pipeline::audiobook::AudioFormat;
 
 use crate::convert::{start, ConvertHandle};
+use crate::cover;
 use crate::downloads::{
     start_catalog, start_export, start_piper_install, start_voice_download, start_waveform,
     TaskHandle, TaskOutcome,
@@ -459,7 +460,7 @@ impl StudioApp {
 
     fn nav_button(&mut self, ui: &mut egui::Ui, tab: Tab, label: &str) {
         let p = theme::current(ui);
-        if ui.add(theme::nav_chip(p, self.tab == tab, label)).clicked() {
+        if ui.add(theme::nav_tab(p, self.tab == tab, label)).clicked() {
             self.tab = tab;
         }
     }
@@ -467,23 +468,34 @@ impl StudioApp {
     fn header(&mut self, ui: &mut egui::Ui) {
         let p = theme::current(ui);
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            ui.label(theme::display("áurea", 30.0).color(p.ink));
-            ui.label(theme::display(".", 30.0).color(p.terracotta));
-            ui.add_space(20.0);
-            ui.spacing_mut().item_spacing.x = 8.0;
-            self.nav_button(ui, Tab::Library, "LIBRARY");
-            self.nav_button(ui, Tab::Voices, "VOICES");
-            self.nav_button(ui, Tab::Jobs, "JOBS");
-            self.nav_button(ui, Tab::Settings, "SETTINGS");
+            ui.spacing_mut().item_spacing.x = 5.0;
+            ui.label(theme::display("áurea", 32.0).color(p.ink));
+            let (marker, _) = ui.allocate_exact_size(egui::vec2(48.0, 16.0), egui::Sense::hover());
+            ui.painter().rect_filled(marker, 0.0, p.primary);
+            ui.painter().text(
+                marker.center(),
+                egui::Align2::CENTER_CENTER,
+                "STUDIO",
+                egui::FontId::new(8.5, theme::mono_family()),
+                p.on_primary,
+            );
+            ui.add_space(18.0);
+            ui.spacing_mut().item_spacing.x = 5.0;
+            self.nav_button(ui, Tab::Library, "Library");
+            self.nav_button(ui, Tab::Voices, "Voices");
+            self.nav_button(ui, Tab::Jobs, "Jobs");
+            self.nav_button(ui, Tab::Settings, "Settings");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
-                    .add(theme::ghost_button(p, "REFRESH"))
+                    .add(theme::ghost_button(p, "Refresh"))
                     .on_hover_text("Reload the library, voices and jobs")
                     .clicked()
                 {
                     self.apply(Action::Refresh);
                 }
+                ui.add_space(4.0);
+                ui.label(theme::mono("LOCAL").color(p.muted).size(9.0));
+                theme::state_dot(ui, p.success);
             });
         });
     }
@@ -495,61 +507,76 @@ impl StudioApp {
             .as_ref()
             .map(|handle| handle.snapshot())
             .filter(|state| state.running || state.outcome.is_some());
-        if let Some(state) = state {
-            ui.horizontal(|ui| {
+        ui.horizontal(|ui| {
+            if let Some(state) = state {
                 if state.running {
-                    ui.spinner();
-                    ui.add(
-                        egui::ProgressBar::new(state.fraction)
-                            .fill(p.terracotta)
-                            .desired_width(260.0)
-                            .show_percentage(),
+                    theme::state_dot(ui, p.accent);
+                    ui.label(theme::mono("PRESSING").color(p.inverse_ink).size(9.5));
+                    theme::segmented_meter(ui, state.fraction, 220.0, 24, p.accent, p.outline);
+                    ui.label(
+                        theme::mono(format!("{:>3}%", (state.fraction * 100.0).round()))
+                            .color(p.inverse_ink)
+                            .size(9.5),
                     );
-                    if ui.add(theme::ghost_button(p, "CANCEL")).clicked() {
+                    if ui.add(theme::ghost_button(p, "Cancel")).clicked() {
                         self.apply(Action::Cancel);
                     }
+                    ui.label(
+                        theme::mono(state.message.clone())
+                            .color(p.inverse_muted)
+                            .size(9.0),
+                    );
                 } else if let Some(outcome) = &state.outcome {
                     match outcome {
                         Ok(outcome) => {
-                            theme::dot(ui, p.success);
+                            theme::state_dot(ui, p.inverse_ink);
                             ui.label(
                                 theme::mono(format!(
                                     "DONE · {} CHAPTERS · {:.1} MIN",
                                     outcome.chapters,
                                     outcome.duration_ms as f64 / 60_000.0
                                 ))
-                                .color(p.success),
+                                .color(p.inverse_ink)
+                                .size(9.5),
                             );
-                            if ui.add(theme::ghost_button(p, "OPEN FOLDER")).clicked() {
+                            if ui.add(theme::ghost_button(p, "Open folder")).clicked() {
                                 self.apply(Action::OpenOutput(outcome.output_dir.clone()));
                             }
                         }
                         Err(message) => {
-                            theme::dot(ui, p.error);
-                            ui.label(theme::mono(message.clone()).color(p.error));
+                            theme::state_dot(ui, p.accent);
+                            ui.label(theme::mono(message.clone()).color(p.inverse_ink).size(9.5));
                         }
                     }
+                    ui.label(
+                        theme::mono(state.message.clone())
+                            .color(p.inverse_muted)
+                            .size(9.0),
+                    );
                 }
-                ui.label(theme::mono(state.message.clone()).color(p.muted));
-            });
-        } else {
-            ui.horizontal(|ui| {
-                theme::dot(
-                    ui,
-                    if self.model.status.to_lowercase().contains("error") {
-                        p.error
-                    } else {
-                        p.success
-                    },
-                );
+            } else {
+                let has_error = self.model.status.to_lowercase().contains("error")
+                    || self.model.status.to_lowercase().contains("cannot");
+                theme::state_dot(ui, if has_error { p.accent } else { p.inverse_ink });
                 let status = if self.model.status.trim().is_empty() {
                     "READY · LOCAL LIBRARY"
                 } else {
                     self.model.status.as_str()
                 };
-                ui.label(theme::mono(status).color(p.muted));
-            });
-        }
+                ui.label(
+                    theme::mono(status.to_uppercase())
+                        .color(p.inverse_ink)
+                        .size(9.5),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
+                        theme::mono("PAPER · INK · SOUND")
+                            .color(p.inverse_muted)
+                            .size(8.5),
+                    );
+                });
+            }
+        });
     }
 
     fn library(&mut self, ui: &mut egui::Ui) {
@@ -564,152 +591,179 @@ impl StudioApp {
             .as_ref()
             .is_some_and(|handle| handle.snapshot().running);
 
-        ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.label(theme::stamp("LIBRARY").color(p.terracotta));
-                let count = match books.len() {
-                    1 => "1 book".to_owned(),
-                    count => format!("{count} books"),
-                };
-                ui.label(theme::display(count, 26.0).color(p.ink));
-            });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .add(theme::accent_button(p, "IMPORT"))
-                    .on_hover_text("Import the EPUB or PDF path on the left")
-                    .clicked()
-                {
+        let count = match books.len() {
+            1 => "1 BOOK ON THE SHELF".to_owned(),
+            count => format!("{count} BOOKS ON THE SHELF"),
+        };
+        screen_header(ui, "Library", &count);
+        ui.add_space(2.0);
+
+        theme::inset_frame(ui).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let label = ui.label(theme::mono("ADD BOOK").color(p.muted).size(9.0));
+                let button_width = 96.0;
+                let input_width = (ui.available_width() - button_width - 22.0).max(140.0);
+                let response = ui
+                    .add(
+                        egui::TextEdit::singleline(&mut self.import_path)
+                            .hint_text("Drop an EPUB or PDF here, or paste its path")
+                            .desired_width(input_width),
+                    )
+                    .labelled_by(label.id);
+                let enter =
+                    response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+                if ui.add(theme::primary_button(p, "Import")).clicked() || enter {
                     self.apply(Action::Import(PathBuf::from(self.import_path.trim())));
                 }
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.import_path)
-                        .hint_text("/path/to/book.epub or book.pdf")
-                        .desired_width(300.0),
-                );
             });
         });
-        ui.add_space(8.0);
+        ui.add_space(10.0);
 
-        let list_height = (books.len() as f32 * 74.0 + 60.0)
-            .clamp(120.0, 520.0)
-            .min(ui.available_height().max(120.0));
+        if books.is_empty() {
+            let available = (ui.available_height() - 8.0).max(250.0);
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                theme::panel_frame(ui).show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.set_max_width(ui.available_width());
+                    ui.set_min_height((available - 32.0).max(220.0));
+                    let panel_width = ui.available_width();
+                    let text_width = (panel_width - 262.0).max(220.0);
+                    ui.horizontal_top(|ui| {
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(text_width, 184.0),
+                            egui::Layout::top_down(egui::Align::LEFT),
+                            |ui| {
+                                ui.add_space(8.0);
+                                ui.label(theme::display("PRESS YOUR", 34.0).color(p.ink));
+                                ui.label(theme::display("FIRST AUDIOBOOK.", 34.0).color(p.primary));
+                                ui.add_space(8.0);
+                                ui.label(
+                                    theme::body("Drop an EPUB or PDF anywhere in this window, or paste its path above. The library stays local and the voices work offline.")
+                                        .color(p.muted),
+                                );
+                                ui.add_space(10.0);
+                                ui.horizontal(|ui| {
+                                    ui.label(theme::mono("EPUB").color(p.ink).size(9.0));
+                                    ui.label(theme::mono("·").color(p.accent));
+                                    ui.label(theme::mono("PDF").color(p.ink).size(9.0));
+                                    ui.label(theme::mono("·").color(p.accent));
+                                    ui.label(theme::mono("OCR FOR SCANS").color(p.ink).size(9.0));
+                                });
+                            },
+                        );
+                        ui.add_space(8.0);
+                        empty_press_art(ui, p);
+                    });
+                    let panel_inner = (available - 32.0).max(260.0);
+                    ui.add_space((panel_inner - 312.0).max(4.0));
+                    theme::rule(ui);
+                    ui.add_space(8.0);
+                    let steps = [
+                        ("01", "Drop a book", "EPUB, PDF, or OCR for scans"),
+                        ("02", "Cast a voice", "Piper models stay on this machine"),
+                        ("03", "Press & master", "Bundle, M4B, MP3 and waveform"),
+                    ];
+                    ui.columns(3, |columns| {
+                        for (index, column) in columns.iter_mut().enumerate() {
+                            let (number, title, detail) = steps[index];
+                            column.label(theme::display(number, 19.0).color(p.primary));
+                            column.label(theme::display(title, 16.0).color(p.ink));
+                            column.label(theme::body(detail).color(p.muted).size(12.0));
+                        }
+                    });
+                });
+            });
+            return;
+        }
+
+        let content_height = ui.available_height().max(240.0);
+        let shelf_width = (ui.available_width() * 0.30).clamp(236.0, 310.0);
         ui.horizontal_top(|ui| {
             ui.allocate_ui_with_layout(
-                egui::vec2(300.0, list_height),
+                egui::vec2(shelf_width, content_height),
                 egui::Layout::top_down(egui::Align::LEFT),
                 |ui| {
-                    theme::card_frame(ui).show(ui, |ui| {
-                        ui.set_min_width(ui.available_width());
+                    theme::panel_frame(ui).show(ui, |ui| {
+                        ui.set_min_width(shelf_width - 28.0);
+                        ui.set_min_height((content_height - 28.0).max(160.0));
                         ui.horizontal(|ui| {
-                            ui.label(theme::stamp("BOOKS").color(p.muted));
+                            ui.label(theme::display("Shelf", 20.0).color(p.ink));
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| ui.label(theme::mono(books.len().to_string()).color(p.muted)),
+                                |ui| {
+                                    ui.label(
+                                        theme::mono(format!("{:02}", books.len()))
+                                            .color(p.muted)
+                                            .size(9.5),
+                                    );
+                                },
                             );
                         });
-                        ui.add_space(2.0);
-                        if books.is_empty() {
-                            ui.label(
-                                theme::body("No books yet. Import an EPUB or PDF to begin.")
-                                    .color(p.muted),
-                            );
-                            return;
-                        }
+                        theme::hairline(ui);
+                        let grid_width = (shelf_width - 28.0 - 4.0).max(160.0);
+                        let cover_width = ((grid_width - 12.0) / 2.0).max(70.0);
+                        let cover_height = cover_width * 1.36;
                         egui::ScrollArea::vertical()
                             .auto_shrink([false, false])
-                            .max_height((list_height - 56.0).max(60.0))
+                            .id_salt("book-shelf-scroll")
+                            .max_height((content_height - 28.0 - 44.0).max(100.0))
                             .show(ui, |ui| {
-                                for (index, book) in books.iter().enumerate() {
-                                    if self.book_card(ui, book, self.selected == index) {
-                                        self.selected = index;
-                                    }
-                                    ui.add_space(6.0);
-                                }
+                                egui::Grid::new("book-shelf")
+                                    .num_columns(2)
+                                    .spacing([12.0, 12.0])
+                                    .show(ui, |ui| {
+                                        for (index, book) in books.iter().enumerate() {
+                                            let response = cover::book_cover(
+                                                ui,
+                                                book,
+                                                index,
+                                                egui::vec2(cover_width, cover_height),
+                                                self.selected == index,
+                                            );
+                                            if response.clicked() {
+                                                self.selected = index;
+                                            }
+                                            if (index + 1) % 2 == 0 {
+                                                ui.end_row();
+                                            }
+                                        }
+                                        if books.len() % 2 == 1 {
+                                            ui.end_row();
+                                        }
+                                    });
                             });
                     });
                 },
             );
-            ui.add_space(12.0);
+            ui.add_space(14.0);
             ui.vertical(|ui| {
+                ui.set_min_width(ui.available_width());
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
+                    .id_salt("book-detail-scroll")
+                    .max_height(content_height)
                     .show(ui, |ui| {
-                        if let Some(book) = books.get(self.selected) {
-                            self.book_detail(ui, book, &voices, running);
-                        } else {
-                            theme::flat_card_frame(ui).show(ui, |ui| {
-                                ui.set_min_width(ui.available_width());
-                                ui.label(
-                                    theme::body("Import a book to see its details.").color(p.muted),
-                                );
-                            });
+                        if let Some((index, book)) = books
+                            .iter()
+                            .enumerate()
+                            .find(|(index, _)| *index == self.selected)
+                        {
+                            self.book_detail(ui, book, index, &voices, running);
                         }
                     });
             });
         });
     }
-    fn book_card(&self, ui: &mut egui::Ui, book: &Book, selected: bool) -> bool {
-        let p = theme::current(ui);
-        let frame = egui::Frame::new()
-            .fill(if selected { p.green } else { p.surface_low })
-            .stroke(egui::Stroke::new(
-                if selected { 1.5 } else { 1.0 },
-                if selected { p.border } else { p.outline },
-            ))
-            .corner_radius(8)
-            .inner_margin(egui::Margin::symmetric(9, 8));
-        let response = frame
-            .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    let (rect, _) =
-                        ui.allocate_exact_size(egui::vec2(36.0, 48.0), egui::Sense::hover());
-                    ui.painter().rect_filled(rect, 5.0, p.paper);
-                    ui.painter().rect_stroke(
-                        rect,
-                        5.0,
-                        egui::Stroke::new(1.0, p.border),
-                        egui::StrokeKind::Inside,
-                    );
-                    if let Some(letter) = book.title.chars().next() {
-                        ui.painter().text(
-                            rect.center(),
-                            egui::Align2::CENTER_CENTER,
-                            letter.to_uppercase().to_string(),
-                            egui::FontId::new(20.0, theme::heading_family()),
-                            p.terracotta,
-                        );
-                    }
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 1.0;
-                        ui.label(theme::display(book.title.clone(), 15.0).color(if selected {
-                            p.on_green
-                        } else {
-                            p.ink
-                        }));
-                        ui.label(
-                            theme::italic(
-                                book.author
-                                    .clone()
-                                    .unwrap_or_else(|| "Unknown author".to_owned()),
-                            )
-                            .color(if selected { p.on_green } else { p.muted })
-                            .size(11.0),
-                        );
-                        ui.label(
-                            theme::mono(book.language.clone().unwrap_or_else(|| "und".to_owned()))
-                                .color(if selected { p.on_green } else { p.terracotta })
-                                .size(9.0),
-                        );
-                    });
-                });
-            })
-            .response;
-        response.interact(egui::Sense::click()).clicked()
-    }
 
-    fn book_detail(&mut self, ui: &mut egui::Ui, book: &Book, voices: &[VoiceInfo], running: bool) {
+    fn book_detail(
+        &mut self,
+        ui: &mut egui::Ui,
+        book: &Book,
+        index: usize,
+        voices: &[VoiceInfo],
+        running: bool,
+    ) {
         let p = theme::current(ui);
         let busy = self
             .catalog_task
@@ -726,137 +780,245 @@ impl StudioApp {
             .and_then(|name| name.to_str())
             .unwrap_or("source file");
         let language = book.language.as_deref().unwrap_or("und");
+        let added = book
+            .created_at
+            .get(..10)
+            .unwrap_or(book.created_at.as_str());
+        let short_id = book.id.to_string();
+        let short_id = short_id.get(..8).unwrap_or(&short_id).to_owned();
 
-        theme::card_frame(ui).show(ui, |ui| {
+        theme::panel_frame(ui).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            ui.horizontal(|ui| {
+            ui.horizontal_top(|ui| {
+                cover::book_jacket(ui, book, index, egui::vec2(136.0, 180.0));
+                ui.add_space(6.0);
                 ui.vertical(|ui| {
-                    ui.label(theme::stamp("BOOK").color(p.terracotta));
-                    ui.label(theme::display(book.title.clone(), 26.0).color(p.ink));
+                    ui.set_min_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        theme::state_dot(ui, p.primary);
+                        ui.label(
+                            theme::mono(format!("{language} · {source_name}"))
+                                .color(p.muted)
+                                .size(9.0),
+                        )
+                        .on_hover_text(book.source_path.display().to_string());
+                        ui.with_layout(
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                if ui
+                                    .add(theme::ghost_button(p, "Edit proof"))
+                                    .on_hover_text(
+                                        "Edit chapter titles, sentences, voices and pronunciation without changing the source",
+                                    )
+                                    .clicked()
+                                {
+                                    self.apply(Action::EditText {
+                                        book_id: book.id.to_string(),
+                                    });
+                                }
+                            },
+                        );
+                    });
+                    ui.add_space(4.0);
+                    ui.label(theme::display(book.title.clone(), 27.0).color(p.ink));
                     ui.label(
                         theme::italic(
                             book.author
                                 .clone()
                                 .unwrap_or_else(|| "Unknown author".to_owned()),
                         )
-                        .color(p.muted),
+                        .color(p.muted)
+                        .size(15.0),
                     );
-                    ui.label(theme::mono(format!("{language} · {source_name}")).color(p.muted))
-                        .on_hover_text(book.source_path.display().to_string());
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .add(theme::ghost_button(p, "EDIT TEXT"))
-                        .on_hover_text(
-                            "Edit chapter titles and sentences without changing the source",
-                        )
-                        .clicked()
-                    {
-                        self.apply(Action::EditText {
-                            book_id: book.id.to_string(),
-                        });
-                    }
+                    ui.add_space(10.0);
+                    theme::hairline(ui);
+                    ui.horizontal(|ui| {
+                        ui.label(theme::mono("ADDED").color(p.muted).size(8.5));
+                        ui.label(theme::mono(added).color(p.ink).size(9.0));
+                        ui.label(theme::mono("·").color(p.accent));
+                        ui.label(theme::mono("FILE").color(p.muted).size(8.5));
+                        ui.label(theme::mono(short_id).color(p.ink).size(9.0));
+                    });
                 });
             });
-            ui.add_space(2.0);
-            ui.separator();
-            ui.add_space(2.0);
+        });
+        ui.add_space(10.0);
 
+        theme::panel_frame(ui).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.label(theme::stamp("CONVERT").color(p.terracotta));
-                ui.label(theme::mono("VOICE · SPEED").color(p.muted));
-            });
-            if voices.is_empty() {
-                ui.horizontal(|ui| {
-                    ui.label(theme::body("Install a Piper voice first.").color(p.muted));
-                    if ui.add(theme::ghost_button(p, "OPEN VOICES")).clicked() {
-                        self.tab = Tab::Voices;
-                    }
+                ui.label(theme::display("Press run", 20.0).color(p.ink));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
+                        theme::mono("VOICE → SPEED → PRESS")
+                            .color(p.muted)
+                            .size(8.5),
+                    );
                 });
+            });
+            theme::hairline(ui);
+            if voices.is_empty() {
+                ui.label(
+                    theme::body("Install a Piper voice before pressing this book.").color(p.muted),
+                );
+                if ui.add(theme::primary_button(p, "Open voices")).clicked() {
+                    self.tab = Tab::Voices;
+                }
             } else {
                 if self.voice_index >= voices.len() {
                     self.voice_index = 0;
                 }
-                ui.horizontal(|ui| {
-                    egui::ComboBox::from_id_salt("book-voice")
-                        .width(230.0)
-                        .selected_text(&voices[self.voice_index].id)
-                        .show_ui(ui, |ui| {
-                            for (index, voice) in voices.iter().enumerate() {
-                                ui.selectable_value(&mut self.voice_index, index, &voice.id);
-                            }
+                ui.horizontal_top(|ui| {
+                    ui.vertical(|ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(theme::display("01", 22.0).color(p.primary));
+                            let label = ui.label(theme::mono("VOICE").color(p.muted).size(8.5));
+                            let combo = egui::ComboBox::from_id_salt("book-voice")
+                                .width(198.0)
+                                .selected_text(
+                                    theme::mono(voices[self.voice_index].id.clone()).color(p.ink),
+                                )
+                                .show_ui(ui, |ui| {
+                                    for (index, voice) in voices.iter().enumerate() {
+                                        ui.selectable_value(
+                                            &mut self.voice_index,
+                                            index,
+                                            &voice.id,
+                                        );
+                                    }
+                                });
+                            combo.response.labelled_by(label.id);
                         });
-                    ui.add(
-                        egui::Slider::new(&mut self.speed, 0.5..=2.0)
-                            .text("Speed")
-                            .trailing_fill(true),
-                    );
+                        ui.label(
+                            theme::mono(format!(
+                                "{} · {} · {} HZ",
+                                voices[self.voice_index].language,
+                                voices[self.voice_index].quality,
+                                voices[self.voice_index].sample_rate
+                            ))
+                            .color(p.muted)
+                            .size(8.5),
+                        );
+                    });
+                    ui.add_space(10.0);
+                    ui.vertical(|ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(theme::display("02", 22.0).color(p.primary));
+                            ui.label(theme::mono("SPEED").color(p.muted).size(8.5));
+                        });
+                        ui.add(
+                            egui::Slider::new(&mut self.speed, 0.5..=2.0)
+                                .max_decimals(2)
+                                .trailing_fill(true)
+                                .text("Speed"),
+                        );
+                    });
                 });
+                let bed = if self.background_path.trim().is_empty() {
+                    "NO BACKGROUND BED"
+                } else {
+                    "BACKGROUND BED ON"
+                };
                 ui.horizontal(|ui| {
-                    let action_label = if has_bundle {
-                        "RE-RENDER BOOK"
-                    } else {
-                        "CONVERT BOOK"
-                    };
-                    let help = if has_bundle {
-                        "Reuse unchanged chapters and re-synthesize only the edited ones"
-                    } else {
-                        "Synthesize the book with the selected voice and settings"
-                    };
-                    if ui
-                        .add_enabled(!running, theme::primary_button(p, action_label))
-                        .on_hover_text(help)
-                        .clicked()
-                    {
-                        self.apply(Action::Convert {
-                            book_id: book.id.to_string(),
-                            voice: voices.get(self.voice_index).map(|voice| voice.id.clone()),
-                            speed: self.speed,
-                            output_dir: self.settings.effective_output_dir(&self.model.workspace),
-                            keep_temp: self.settings.keep_temp,
-                            force: has_bundle,
-                        });
-                    }
                     if running {
-                        ui.label(theme::mono("CONVERSION RUNNING").color(p.terracotta));
+                        theme::state_dot(ui, p.accent);
+                        ui.label(theme::mono("CONVERSION RUNNING").color(p.accent).size(9.0));
+                    } else if has_bundle {
+                        ui.label(
+                            theme::mono("UNCHANGED CHAPTERS ARE REUSED ON RE-RENDER")
+                                .color(p.muted)
+                                .size(8.5),
+                        );
+                    } else {
+                        ui.label(theme::mono("READY TO PRESS").color(p.muted).size(8.5));
                     }
+                    ui.label(theme::mono(format!("· {bed}")).color(p.muted).size(8.5));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let action_label = if has_bundle {
+                            "RE-RENDER BOOK"
+                        } else {
+                            "PRESS BOOK"
+                        };
+                        let help = if has_bundle {
+                            "Reuse unchanged chapters and re-synthesize only the edited ones"
+                        } else {
+                            "Synthesize the book with the selected voice and settings"
+                        };
+                        if ui
+                            .add_enabled(!running, theme::primary_button(p, action_label))
+                            .on_hover_text(help)
+                            .clicked()
+                        {
+                            self.apply(Action::Convert {
+                                book_id: book.id.to_string(),
+                                voice: voices.get(self.voice_index).map(|voice| voice.id.clone()),
+                                speed: self.speed,
+                                output_dir: self
+                                    .settings
+                                    .effective_output_dir(&self.model.workspace),
+                                keep_temp: self.settings.keep_temp,
+                                force: has_bundle,
+                            });
+                        }
+                    });
                 });
             }
+        });
+        ui.add_space(10.0);
 
-            if has_bundle {
-                ui.add_space(2.0);
-                ui.separator();
-                ui.add_space(2.0);
+        if has_bundle {
+            theme::panel_frame(ui).show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    ui.label(theme::stamp("EXPORT").color(p.terracotta));
-                    ui.label(theme::mono("FOLDER · M4B · MP3 · ÁUREA SIDECARS").color(p.muted));
+                    ui.label(theme::display("Mastering", 20.0).color(p.ink));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            theme::mono("BUNDLE · M4B · MP3 · SIDECARS")
+                                .color(p.muted)
+                                .size(8.5),
+                        );
+                    });
+                });
+                theme::hairline(ui);
+                ui.horizontal(|ui| {
+                    ui.label(theme::mono("FORMAT").color(p.muted).size(8.5));
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    if ui
+                        .add(theme::nav_tab(p, self.export_format.is_none(), "Bundle"))
+                        .clicked()
+                    {
+                        self.export_format = None;
+                    }
+                    if ui
+                        .add(theme::nav_tab(
+                            p,
+                            self.export_format == Some(AudioFormat::M4b),
+                            "M4B",
+                        ))
+                        .clicked()
+                    {
+                        self.export_format = Some(AudioFormat::M4b);
+                    }
+                    if ui
+                        .add(theme::nav_tab(
+                            p,
+                            self.export_format == Some(AudioFormat::Mp3),
+                            "MP3",
+                        ))
+                        .clicked()
+                    {
+                        self.export_format = Some(AudioFormat::Mp3);
+                    }
                 });
                 ui.horizontal(|ui| {
+                    let label = ui.label(theme::mono("EXPORT TO").color(p.muted).size(8.5));
+                    let width = (ui.available_width() - 145.0).max(150.0);
                     ui.add(
                         egui::TextEdit::singleline(&mut self.export_path)
                             .hint_text("/media/usb or /path/to/export")
-                            .desired_width(330.0),
-                    );
-                    let selected = match self.export_format {
-                        None => "Bundle",
-                        Some(AudioFormat::M4b) => "M4B audiobook",
-                        Some(AudioFormat::Mp3) => "MP3 audiobook",
-                    };
-                    egui::ComboBox::from_id_salt("export-format")
-                        .selected_text(selected)
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut self.export_format, None, "Bundle");
-                            ui.selectable_value(
-                                &mut self.export_format,
-                                Some(AudioFormat::M4b),
-                                "M4B audiobook",
-                            );
-                            ui.selectable_value(
-                                &mut self.export_format,
-                                Some(AudioFormat::Mp3),
-                                "MP3 audiobook",
-                            );
-                        });
+                            .desired_width(width),
+                    )
+                    .labelled_by(label.id);
                     ui.add_enabled_ui(self.export_format.is_none(), |ui| {
                         ui.checkbox(&mut self.export_android, "Áurea sidecars")
                             .on_hover_text("Include android/ audio and camelCase sidecars");
@@ -908,58 +1070,51 @@ impl StudioApp {
                             });
                         }
                     }
-                    if ui
-                        .add_enabled(!busy, theme::ghost_button(p, "SHOW WAVEFORM"))
-                        .on_hover_text("Analyze book.opus and draw its peak waveform")
-                        .clicked()
-                    {
-                        self.apply(Action::Waveform {
-                            book_id: book.id.to_string(),
-                            refresh: false,
-                        });
-                    }
-                    if ui
-                        .add_enabled(!busy, theme::ghost_button(p, "REFRESH WAVEFORM"))
-                        .on_hover_text("Rebuild the cached waveform")
-                        .clicked()
-                    {
-                        self.apply(Action::Waveform {
-                            book_id: book.id.to_string(),
-                            refresh: true,
-                        });
-                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add_enabled(!busy, theme::quiet_button(p, "Refresh waveform"))
+                            .on_hover_text("Rebuild the cached waveform")
+                            .clicked()
+                        {
+                            self.apply(Action::Waveform {
+                                book_id: book.id.to_string(),
+                                refresh: true,
+                            });
+                        }
+                        if ui
+                            .add_enabled(!busy, theme::quiet_button(p, "Show waveform"))
+                            .on_hover_text("Analyze book.opus and draw its peak waveform")
+                            .clicked()
+                        {
+                            self.apply(Action::Waveform {
+                                book_id: book.id.to_string(),
+                                refresh: false,
+                            });
+                        }
+                    });
                 });
                 if let Some((book_id, waveform)) = &self.waveform {
                     if book_id == &book.id.to_string() {
-                        let (rect, _) = ui.allocate_exact_size(
-                            egui::vec2(ui.available_width(), 76.0),
-                            egui::Sense::hover(),
-                        );
-                        ui.painter().rect_filled(rect, 6.0, p.surface_low);
-                        let painter = ui.painter();
-                        let bars = waveform.buckets.len().max(1);
-                        let width = rect.width() / bars as f32;
-                        for (position, peak) in waveform.buckets.iter().enumerate() {
-                            let height = (rect.height() * f32::from(*peak) / 255.0).max(2.0);
-                            let left = rect.left() + position as f32 * width;
-                            painter.rect_filled(
-                                egui::Rect::from_min_max(
-                                    egui::pos2(left, rect.bottom() - height),
-                                    egui::pos2(left + (width * 0.72).max(1.0), rect.bottom()),
-                                ),
-                                1.0,
-                                p.terracotta,
-                            );
-                        }
+                        ui.add_space(2.0);
+                        draw_waveform(ui, p, waveform);
                     }
                 }
-            } else {
-                ui.label(
-                    theme::mono("CONVERT THE BOOK TO UNLOCK EXPORT AND WAVEFORM").color(p.muted),
-                );
-            }
-        });
+            });
+        } else {
+            theme::inset_frame(ui).show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.label(theme::display("Mastering", 19.0).color(p.ink));
+                    ui.label(
+                        theme::mono("M4B, MP3, BUNDLE AND WAVEFORM UNLOCK AFTER THE FIRST PRESS")
+                            .color(p.muted)
+                            .size(8.5),
+                    );
+                });
+            });
+        }
     }
+
     fn voices(&mut self, ui: &mut egui::Ui) {
         let p = theme::current(ui);
         let mut action: Option<Action> = None;
@@ -968,97 +1123,195 @@ impl StudioApp {
         let task = self.catalog_task.as_ref().map(|handle| handle.snapshot());
         let idle = task.as_ref().is_none_or(|task| !task.running);
 
-        ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.label(theme::stamp("VOICES").color(p.terracotta));
-                ui.label(theme::display("Voices", 26.0).color(p.ink));
-            });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if piper.is_err() && ui.add(theme::accent_button(p, "INSTALL PIPER")).clicked() {
-                    action = Some(Action::InstallPiper);
-                }
-                ui.label(theme::mono(format!("{} INSTALLED", installed.len())).color(p.muted));
-                ui.label(theme::mono("·").color(p.muted));
-                match &piper {
-                    Ok(_) => {
-                        theme::dot(ui, p.success);
-                        ui.label(theme::mono("PIPER READY").color(p.success));
-                    }
-                    Err(_) => {
-                        theme::dot(ui, p.terracotta);
-                        ui.label(theme::mono("PIPER MISSING").color(p.terracotta));
-                    }
-                }
-            });
-        });
-        ui.label(theme::mono("DOWNLOAD ONCE · LOCAL AND OFFLINE AFTER THAT").color(p.muted));
+        let meta = format!(
+            "{} INSTALLED · {}",
+            installed.len(),
+            if piper.is_ok() {
+                "PIPER READY"
+            } else {
+                "PIPER MISSING"
+            }
+        );
+        screen_header(ui, "Casting", &meta);
+        ui.label(
+            theme::body("Download a voice once; it lives on this machine and works offline.")
+                .color(p.muted),
+        );
+        ui.add_space(6.0);
+
         if let Some(task) = &task {
             if task.running {
-                ui.add(
-                    egui::ProgressBar::new(task.fraction)
-                        .fill(p.terracotta)
-                        .desired_width(f32::INFINITY),
-                );
-                ui.label(theme::mono(task.message.clone()).color(p.muted));
+                theme::inset_frame(ui).show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    theme::segmented_meter(
+                        ui,
+                        task.fraction,
+                        ui.available_width(),
+                        32,
+                        p.accent,
+                        p.surface_high,
+                    );
+                    ui.label(theme::mono(task.message.clone()).color(p.muted).size(9.0));
+                });
+                ui.add_space(8.0);
             }
         }
-        ui.add_space(8.0);
 
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                theme::flat_card_frame(ui).show(ui, |ui| {
-                    ui.set_min_width(ui.available_width());
+        let content_width = ui.available_width();
+        let left_width = (content_width * 0.37).clamp(248.0, 330.0);
+        let right_width = (content_width - left_width - 14.0).max(220.0);
+        let content_height = ui.available_height().max(220.0);
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui_with_layout(
+                egui::vec2(left_width, content_height),
+                egui::Layout::top_down(egui::Align::LEFT),
+                |ui| {
+                    theme::panel_frame(ui).show(ui, |ui| {
+                        ui.set_min_width(left_width - 28.0);
+                        ui.set_max_width(left_width - 28.0);
+                        ui.set_min_height((content_height - 28.0).max(160.0));
+                        ui.horizontal(|ui| {
+                            ui.label(theme::display("On this machine", 19.0).color(p.ink));
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if piper.is_err()
+                                        && ui
+                                            .add(theme::accent_button(p, "Install Piper"))
+                                            .clicked()
+                                    {
+                                        action = Some(Action::InstallPiper);
+                                    }
+                                },
+                            );
+                        });
+                        theme::hairline(ui);
+                        egui::ScrollArea::vertical()
+                            .auto_shrink([false, false])
+                            .id_salt("installed-voices")
+                            .max_height((content_height - 28.0 - 172.0).max(64.0))
+                            .show(ui, |ui| {
+                                if installed.is_empty() {
+                                    ui.label(
+                                        theme::body(
+                                            "No voices installed yet. Download one from the catalog or install a local folder.",
+                                        )
+                                        .color(p.muted),
+                                    );
+                                }
+                                for voice in &installed {
+                                    ui.horizontal(|ui| {
+                                        theme::state_dot(ui, p.success);
+                                        ui.vertical(|ui| {
+                                            ui.label(
+                                                theme::mono(voice.id.clone())
+                                                    .color(p.ink)
+                                                    .size(10.5),
+                                            );
+                                            ui.label(
+                                                theme::mono(format!(
+                                                    "{} · {} · {} HZ",
+                                                    voice.language,
+                                                    voice.quality,
+                                                    voice.sample_rate
+                                                ))
+                                                .color(p.muted)
+                                                .size(8.5),
+                                            );
+                                        });
+                                    });
+                                }
+                            });
+                        theme::hairline(ui);
+                        ui.label(
+                            theme::mono("INSTALL LOCAL FOLDER")
+                                .color(p.muted)
+                                .size(8.5),
+                        );
+                        let label = ui.label(
+                            theme::mono("A folder with one .onnx model and its .onnx.json config")
+                                .color(p.muted)
+                                .size(8.5),
+                        );
+                        let edit = ui
+                            .add(
+                                egui::TextEdit::singleline(&mut self.voice_path)
+                                    .hint_text("/path/to/voice-folder")
+                                    .desired_width(ui.available_width()),
+                            )
+                            .labelled_by(label.id)
+                            .on_hover_text(
+                                "A folder containing one .onnx model and its .onnx.json config",
+                            );
+                        let _ = edit;
+                        if ui
+                            .add(theme::ghost_button(p, "Install folder"))
+                            .on_hover_text("Copy and register this local voice")
+                            .clicked()
+                        {
+                            action =
+                                Some(Action::InstallVoice(PathBuf::from(self.voice_path.trim())));
+                        }
+                    });
+                },
+            );
+            ui.add_space(14.0);
+            ui.allocate_ui_with_layout(
+                egui::vec2(right_width, content_height),
+                egui::Layout::top_down(egui::Align::LEFT),
+                |ui| {
+                theme::panel_frame(ui).show(ui, |ui| {
+                    ui.set_min_width(right_width - 28.0);
+                    ui.set_max_width(right_width - 28.0);
+                    ui.set_min_height((content_height - 28.0).max(160.0));
                     ui.horizontal(|ui| {
-                        ui.label(theme::stamp("CATALOG").color(p.terracotta));
-                        ui.label(theme::mono("PUBLIC PIPER VOICES").color(p.muted).size(9.0));
+                        ui.label(theme::display("Public catalog", 19.0).color(p.ink));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui
-                                .add(theme::ghost_button(p, "FETCH LATEST"))
+                                .add(theme::ghost_button(p, "Fetch latest"))
                                 .on_hover_text("Download the latest public voice catalog")
                                 .clicked()
                             {
                                 action = Some(Action::LoadCatalog { refresh: true });
                             }
                             if ui
-                                .add(theme::ghost_button(p, "LOAD CACHED"))
+                                .add(theme::ghost_button(p, "Load cached"))
                                 .on_hover_text("Open the saved catalog; download it if missing")
                                 .clicked()
                             {
                                 action = Some(Action::LoadCatalog { refresh: false });
                             }
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.catalog_search)
-                                    .hint_text("search: es, medium, davefx…")
-                                    .desired_width(260.0),
-                            );
                         });
                     });
+                    ui.horizontal(|ui| {
+                        let label = ui.label(theme::mono("SEARCH").color(p.muted).size(8.5));
+                        let width = (ui.available_width() - 10.0).max(120.0);
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.catalog_search)
+                                .hint_text("es, medium, davefx…")
+                                .desired_width(width),
+                        )
+                        .labelled_by(label.id);
+                    });
+                    theme::hairline(ui);
                     if let Some(catalog) = &self.catalog {
                         let results = catalog.search(&self.catalog_search);
                         ui.label(
-                            theme::mono(format!("{} VOICES MATCH", results.len())).color(p.muted),
+                            theme::mono(format!("{} VOICES MATCH", results.len()))
+                                .color(p.muted)
+                                .size(8.5),
                         );
                         egui::ScrollArea::vertical()
-                            .max_height(250.0)
+                            .auto_shrink([false, false])
+                            .id_salt("voice-catalog")
+                            .max_height((content_height - 28.0 - 126.0).max(64.0))
                             .show(ui, |ui| {
                                 for entry in results.iter().take(80) {
                                     ui.horizontal(|ui| {
-                                        if ui
-                                            .add_enabled(idle, theme::ghost_button(p, "DOWNLOAD"))
-                                            .on_hover_text(format!(
-                                                "Download {} and install it locally",
-                                                entry.key
-                                            ))
-                                            .clicked()
-                                        {
-                                            action = Some(Action::DownloadVoice((*entry).clone()));
-                                        }
                                         ui.vertical(|ui| {
                                             ui.label(
-                                                theme::mono(entry.key.clone())
-                                                    .color(p.ink)
-                                                    .size(10.5),
+                                                theme::display(entry.key.clone(), 15.0)
+                                                    .color(p.ink),
                                             );
                                             ui.label(
                                                 theme::mono(format!(
@@ -1068,73 +1321,45 @@ impl StudioApp {
                                                     entry.total_size() as f64 / 1_000_000.0
                                                 ))
                                                 .color(p.muted)
-                                                .size(9.0),
+                                                .size(8.5),
                                             );
                                         });
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                if ui
+                                                    .add_enabled(
+                                                        idle,
+                                                        theme::ghost_button(p, "Download"),
+                                                    )
+                                                    .on_hover_text(format!(
+                                                        "Download {} and install it locally",
+                                                        entry.key
+                                                    ))
+                                                    .clicked()
+                                                {
+                                                    action = Some(Action::DownloadVoice(
+                                                        (*entry).clone(),
+                                                    ));
+                                                }
+                                            },
+                                        );
                                     });
-                                    ui.separator();
+                                    theme::hairline(ui);
                                 }
                             });
                     } else {
                         ui.label(
-                        theme::body(
-                            "Load the catalog to download voices from the public Piper repository.",
-                        )
-                        .color(p.muted),
-                    );
+                            theme::body(
+                                "Load the catalog to download voices from the public Piper repository.",
+                            )
+                            .color(p.muted),
+                        );
                     }
                 });
-                ui.add_space(8.0);
-
-                theme::flat_card_frame(ui).show(ui, |ui| {
-                    ui.set_min_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        ui.label(theme::stamp("INSTALLED").color(p.terracotta));
-                        ui.label(
-                            theme::mono(format!("{} ON THIS MACHINE", installed.len()))
-                                .color(p.muted)
-                                .size(9.0),
-                        );
-                    });
-                    if installed.is_empty() {
-                        ui.label(theme::body("No voices installed yet.").color(p.muted));
-                    }
-                    for voice in &installed {
-                        ui.horizontal(|ui| {
-                            theme::dot(ui, p.success);
-                            ui.label(theme::mono(voice.id.clone()).color(p.ink));
-                            ui.label(
-                                theme::mono(format!(
-                                    "{} · {} · {} HZ",
-                                    voice.language, voice.quality, voice.sample_rate
-                                ))
-                                .color(p.muted)
-                                .size(9.5),
-                            );
-                        });
-                    }
-                    ui.separator();
-                    ui.horizontal(|ui| {
-                        ui.label(theme::mono("LOCAL FOLDER").color(p.muted));
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.voice_path)
-                                .hint_text("/path/to/voice-folder (.onnx + .onnx.json)")
-                                .desired_width(430.0),
-                        )
-                        .on_hover_text(
-                            "A folder containing one .onnx model and its .onnx.json config",
-                        );
-                        if ui
-                            .add(theme::ghost_button(p, "INSTALL FOLDER"))
-                            .on_hover_text("Copy and register this local voice")
-                            .clicked()
-                        {
-                            action =
-                                Some(Action::InstallVoice(PathBuf::from(self.voice_path.trim())));
-                        }
-                    });
-                });
-            });
+                },
+            );
+        });
 
         if let Some(action) = action {
             self.apply(action);
@@ -1143,7 +1368,7 @@ impl StudioApp {
 
     fn theme_choice(&mut self, ui: &mut egui::Ui, p: &theme::Palette, theme: Theme, label: &str) {
         if ui
-            .add(theme::nav_chip(p, self.settings.theme == theme, label))
+            .add(theme::nav_tab(p, self.settings.theme == theme, label))
             .clicked()
         {
             self.settings.theme = theme;
@@ -1155,154 +1380,247 @@ impl StudioApp {
         let root = self.model.workspace.root().to_path_buf();
         let installed = self.model.voices.clone();
 
+        screen_header(
+            ui,
+            "Settings",
+            "LOCAL PREFERENCES · STORED IN THE LIBRARY DATABASE",
+        );
         ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.label(theme::stamp("SETTINGS").color(p.terracotta));
-                ui.label(theme::display("Settings", 26.0).color(p.ink));
-            });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.add(theme::primary_button(p, "SAVE SETTINGS")).clicked() {
-                    self.apply(Action::SaveSettings);
-                }
-                if ui
-                    .add(theme::ghost_button(p, "RESTORE DEFAULTS"))
-                    .on_hover_text("Reset the unsaved form to the built-in defaults")
-                    .clicked()
-                {
-                    self.settings = Settings::default();
-                    self.speed = self.settings.default_speed;
-                    self.output_path = self
-                        .settings
-                        .effective_output_dir(&self.model.workspace)
-                        .display()
-                        .to_string();
-                    self.export_path = self
-                        .settings
-                        .effective_export_dir(&self.model.workspace)
-                        .display()
-                        .to_string();
-                    self.background_path = String::new();
-                }
-            });
+            if ui.add(theme::primary_button(p, "Save settings")).clicked() {
+                self.apply(Action::SaveSettings);
+            }
+            if ui
+                .add(theme::ghost_button(p, "Restore defaults"))
+                .on_hover_text("Reset the unsaved form to the built-in defaults")
+                .clicked()
+            {
+                self.settings = Settings::default();
+                self.speed = self.settings.default_speed;
+                self.output_path = self
+                    .settings
+                    .effective_output_dir(&self.model.workspace)
+                    .display()
+                    .to_string();
+                self.export_path = self
+                    .settings
+                    .effective_export_dir(&self.model.workspace)
+                    .display()
+                    .to_string();
+                self.background_path = String::new();
+            }
         });
-        ui.label(theme::mono("LOCAL PREFERENCES · STORED IN THE LIBRARY DATABASE").color(p.muted));
         ui.add_space(8.0);
 
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                theme::flat_card_frame(ui).show(ui, |ui| {
-                    ui.set_min_width(ui.available_width());
-                    ui.label(theme::stamp("FOLDERS").color(p.terracotta));
-                    egui::Grid::new("settings-folders")
-                        .num_columns(2)
-                        .spacing([16.0, 7.0])
+        let right_width = 250.0;
+        let content_width = ui.available_width();
+        let left_width = (content_width - right_width - 14.0).max(320.0);
+        let content_height = ui.available_height().max(220.0);
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui_with_layout(
+                egui::vec2(left_width, content_height),
+                egui::Layout::top_down(egui::Align::LEFT),
+                |ui| {
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .max_width(left_width)
+                        .id_salt("settings-form")
                         .show(ui, |ui| {
-                            ui.label(theme::mono("OUTPUT FOLDER").color(p.muted));
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.output_path)
-                                    .hint_text("/path/to/output")
-                                    .desired_width(f32::INFINITY),
-                            );
-                            ui.end_row();
-                            ui.label(theme::mono("EXPORT FOLDER").color(p.muted));
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.export_path)
-                                    .hint_text("/media/usb or /path/to/export")
-                                    .desired_width(f32::INFINITY),
-                            );
-                            ui.end_row();
-                        });
-                    ui.horizontal(|ui| {
-                        ui.label(theme::mono("DATA ROOT").color(p.muted));
-                        ui.label(
-                            theme::mono(root.display().to_string())
-                                .color(p.muted)
-                                .size(9.5),
-                        )
-                        .on_hover_text("Change it with --data-dir or AUREA_STUDIO_HOME");
-                    });
-                });
-                ui.add_space(8.0);
+                            let form_width = (left_width - 28.0 - 12.0).max(240.0);
+                            theme::panel_frame(ui).show(ui, |ui| {
+                                ui.set_min_width(form_width);
+                                ui.set_max_width(form_width);
+                                ui.label(theme::display("Folders", 19.0).color(p.ink));
+                                theme::hairline(ui);
+                                let output_label =
+                                    ui.label(theme::mono("OUTPUT FOLDER").color(p.muted).size(8.5));
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.output_path)
+                                        .hint_text("/path/to/output")
+                                        .desired_width(form_width),
+                                )
+                                .labelled_by(output_label.id);
+                                ui.add_space(4.0);
+                                let export_label =
+                                    ui.label(theme::mono("EXPORT FOLDER").color(p.muted).size(8.5));
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.export_path)
+                                        .hint_text("/media/usb or /path/to/export")
+                                        .desired_width(form_width),
+                                )
+                                .labelled_by(export_label.id);
+                                ui.add_space(4.0);
+                                ui.horizontal(|ui| {
+                                    ui.label(theme::mono("DATA ROOT").color(p.muted).size(8.5));
+                                    ui.add(
+                                        egui::Label::new(
+                                            theme::mono(root.display().to_string())
+                                                .color(p.muted)
+                                                .size(8.5),
+                                        )
+                                        .truncate(),
+                                    )
+                                    .on_hover_text(
+                                        "Change it with --data-dir or AUREA_STUDIO_HOME",
+                                    );
+                                });
+                            });
+                            ui.add_space(10.0);
 
-                theme::flat_card_frame(ui).show(ui, |ui| {
-                    ui.set_min_width(ui.available_width());
-                    ui.label(theme::stamp("DEFAULTS").color(p.terracotta));
-                    ui.horizontal(|ui| {
-                        ui.label(theme::mono("VOICE").color(p.muted));
-                        if installed.is_empty() {
-                            ui.label(
-                                theme::body("Install a Piper voice in the Voices tab first.")
-                                    .color(p.muted),
-                            );
-                        } else {
-                            if self.voice_index >= installed.len() {
-                                self.voice_index = 0;
-                            }
-                            egui::ComboBox::from_id_salt("settings-voice")
-                                .selected_text(&installed[self.voice_index].id)
-                                .width(260.0)
-                                .show_ui(ui, |ui| {
-                                    for (index, voice) in installed.iter().enumerate() {
-                                        ui.selectable_value(
-                                            &mut self.voice_index,
-                                            index,
-                                            &voice.id,
+                            theme::panel_frame(ui).show(ui, |ui| {
+                                ui.set_min_width(form_width);
+                                ui.set_max_width(form_width);
+                                ui.label(theme::display("Defaults", 19.0).color(p.ink));
+                                theme::hairline(ui);
+                                ui.horizontal(|ui| {
+                                    let label =
+                                        ui.label(theme::mono("VOICE").color(p.muted).size(8.5));
+                                    if installed.is_empty() {
+                                        ui.label(
+                                            theme::body(
+                                                "Install a Piper voice in the Casting tab first.",
+                                            )
+                                            .color(p.muted),
                                         );
+                                    } else {
+                                        if self.voice_index >= installed.len() {
+                                            self.voice_index = 0;
+                                        }
+                                        let combo = egui::ComboBox::from_id_salt("settings-voice")
+                                            .selected_text(&installed[self.voice_index].id)
+                                            .width(230.0)
+                                            .show_ui(ui, |ui| {
+                                                for (index, voice) in installed.iter().enumerate() {
+                                                    ui.selectable_value(
+                                                        &mut self.voice_index,
+                                                        index,
+                                                        &voice.id,
+                                                    );
+                                                }
+                                            });
+                                        combo.response.labelled_by(label.id);
                                     }
                                 });
-                        }
-                        ui.add(
-                            egui::Slider::new(&mut self.speed, 0.5..=2.0)
-                                .text("Speed")
-                                .max_decimals(2)
-                                .trailing_fill(true),
-                        );
-                    });
-                    ui.checkbox(
-                        &mut self.settings.keep_temp,
-                        "Keep per-chapter cache after each conversion",
-                    )
-                    .on_hover_text("Reuse unchanged chapters when editing and re-rendering");
-                    ui.horizontal(|ui| {
-                        ui.label(theme::mono("BACKGROUND AUDIO").color(p.muted));
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.background_path)
-                                .hint_text("/path/to/ambient.ogg (optional, loops with ducking)")
-                                .desired_width(360.0),
-                        );
-                        ui.add(
-                            egui::Slider::new(&mut self.settings.background_volume, 0.0..=1.0)
-                                .text("Volume")
-                                .max_decimals(2)
-                                .trailing_fill(true),
-                        );
-                    });
-                });
-                ui.add_space(8.0);
+                                ui.add(
+                                    egui::Slider::new(&mut self.speed, 0.5..=2.0)
+                                        .text("Speed")
+                                        .max_decimals(2)
+                                        .trailing_fill(true),
+                                );
+                                ui.checkbox(
+                                    &mut self.settings.keep_temp,
+                                    "Keep per-chapter cache after each conversion",
+                                )
+                                .on_hover_text(
+                                    "Reuse unchanged chapters when editing and re-rendering",
+                                );
+                                let background_label = ui.label(
+                                    theme::mono("BACKGROUND AUDIO").color(p.muted).size(8.5),
+                                );
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.background_path)
+                                        .hint_text("/path/to/ambient.ogg (optional)")
+                                        .desired_width(form_width),
+                                )
+                                .labelled_by(background_label.id);
+                                ui.add(
+                                    egui::Slider::new(
+                                        &mut self.settings.background_volume,
+                                        0.0..=1.0,
+                                    )
+                                    .text("Volume")
+                                    .max_decimals(2)
+                                    .trailing_fill(true),
+                                );
+                            });
+                            ui.add_space(10.0);
 
-                theme::flat_card_frame(ui).show(ui, |ui| {
-                    ui.set_min_width(ui.available_width());
-                    ui.label(theme::stamp("APPEARANCE").color(p.terracotta));
-                    ui.horizontal(|ui| {
-                        ui.label(theme::mono("THEME").color(p.muted));
-                        self.theme_choice(ui, p, Theme::System, "SYSTEM");
-                        self.theme_choice(ui, p, Theme::Light, "LIGHT");
-                        self.theme_choice(ui, p, Theme::Dark, "DARK");
-                        ui.add(
-                            egui::Slider::new(&mut self.settings.font_scale, 0.8..=1.5)
-                                .text("UI scale")
-                                .max_decimals(2)
-                                .trailing_fill(true),
+                            theme::panel_frame(ui).show(ui, |ui| {
+                                ui.set_min_width(form_width);
+                                ui.set_max_width(form_width);
+                                ui.label(theme::display("Appearance", 19.0).color(p.ink));
+                                theme::hairline(ui);
+                                ui.horizontal(|ui| {
+                                    ui.label(theme::mono("THEME").color(p.muted).size(8.5));
+                                    self.theme_choice(ui, p, Theme::System, "System");
+                                    self.theme_choice(ui, p, Theme::Light, "Light");
+                                    self.theme_choice(ui, p, Theme::Dark, "Dark");
+                                });
+                                ui.add(
+                                    egui::Slider::new(&mut self.settings.font_scale, 0.8..=1.5)
+                                        .text("UI scale")
+                                        .max_decimals(2)
+                                        .trailing_fill(true),
+                                );
+                                ui.label(
+                                    theme::body(
+                                        "Preview updates immediately; Save settings persists it.",
+                                    )
+                                    .color(p.muted)
+                                    .size(12.0),
+                                );
+                            });
+                        });
+                },
+            );
+            ui.add_space(14.0);
+            ui.allocate_ui_with_layout(
+                egui::vec2(right_width, content_height),
+                egui::Layout::top_down(egui::Align::LEFT),
+                |ui| {
+                    theme::panel_frame(ui).show(ui, |ui| {
+                        ui.set_min_width(right_width - 28.0);
+                        ui.set_max_width(right_width - 28.0);
+                        ui.label(theme::mono("TYPE SPECIMEN").color(p.muted).size(8.5));
+                        theme::hairline(ui);
+                        ui.label(theme::display("áurea", 42.0).color(p.ink));
+                        ui.label(theme::display("studio", 26.0).color(p.primary));
+                        ui.add_space(6.0);
+                        ui.label(
+                            theme::italic("A local press for books that speak.")
+                                .color(p.ink)
+                                .size(14.0),
+                        );
+                        ui.add_space(8.0);
+                        ui.label(
+                            theme::mono("BRICOLAGE · LITERATA · JETBRAINS MONO")
+                                .color(p.muted)
+                                .size(8.0),
+                        );
+                        theme::hairline(ui);
+                        ui.horizontal(|ui| {
+                            let swatches = [
+                                ("PAPER", p.paper),
+                                ("INK", p.ink),
+                                ("BLUE", p.primary),
+                                ("SIGNAL", p.accent),
+                            ];
+                            for (name, color) in swatches {
+                                ui.vertical(|ui| {
+                                    let (rect, _) = ui.allocate_exact_size(
+                                        egui::vec2(38.0, 24.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    ui.painter().rect_filled(rect, 0.0, color);
+                                    ui.painter().rect_stroke(
+                                        rect,
+                                        0.0,
+                                        egui::Stroke::new(1.0, p.border),
+                                        egui::StrokeKind::Inside,
+                                    );
+                                    ui.label(theme::mono(name).color(p.muted).size(7.0));
+                                });
+                            }
+                        });
+                        ui.add_space(6.0);
+                        ui.label(
+                            theme::mono("PRESS ROOM · EDITION 2026")
+                                .color(p.muted)
+                                .size(8.0),
                         );
                     });
-                    ui.label(
-                        theme::mono("PREVIEWS IMMEDIATELY · SAVE PERSISTS")
-                            .color(p.muted)
-                            .size(9.0),
-                    );
-                });
-            });
+                },
+            );
+        });
     }
 
     fn apply_appearance(&mut self, context: &egui::Context) {
@@ -1326,75 +1644,201 @@ impl StudioApp {
         let p = theme::current(ui);
         let jobs = self.model.jobs.clone();
         let books = self.model.books.clone();
-        ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.label(theme::stamp("QUEUE").color(p.terracotta));
-                ui.label(theme::display("Jobs", 26.0).color(p.ink));
-            });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    theme::mono(format!("{} TOTAL", jobs.len()))
-                        .color(p.muted)
-                        .size(9.5),
-                );
-            });
-        });
-        ui.label(theme::mono("RESUMABLE · THE LAST COMPLETED CHAPTER IS KEPT").color(p.muted));
+        let meta = match jobs.len() {
+            1 => "1 RUN".to_owned(),
+            count => format!("{count} RUNS"),
+        };
+        screen_header(ui, "Press log", &meta);
+        ui.label(
+            theme::body("Resumable runs: the last completed chapter stays cached.").color(p.muted),
+        );
         ui.add_space(8.0);
         if jobs.is_empty() {
-            theme::flat_card_frame(ui).show(ui, |ui| {
+            theme::panel_frame(ui).show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
-                ui.label(theme::body("No conversion jobs yet.").color(p.muted));
+                ui.label(theme::display("No presses yet.", 24.0).color(p.ink));
+                ui.label(
+                    theme::body("Convert a book from the Library and its run will appear here.")
+                        .color(p.muted),
+                );
+                if ui.add(theme::primary_button(p, "Go to library")).clicked() {
+                    self.tab = Tab::Library;
+                }
             });
             return;
         }
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                for job in &jobs {
-                    let title = books
-                        .iter()
-                        .find(|book| book.id == job.book_id)
-                        .map(|book| book.title.clone())
-                        .unwrap_or_else(|| job.book_id.to_string());
-                    let status_color = match job.status {
-                        aurea_core::JobStatus::Completed => p.success,
-                        aurea_core::JobStatus::Failed => p.error,
-                        aurea_core::JobStatus::Paused => p.gold,
-                        _ => p.info,
-                    };
-                    theme::flat_card_frame(ui).show(ui, |ui| {
-                        ui.set_min_width(ui.available_width());
+        theme::panel_frame(ui).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .id_salt("jobs-list")
+                .show(ui, |ui| {
+                    for (index, job) in jobs.iter().enumerate() {
+                        let title = books
+                            .iter()
+                            .find(|book| book.id == job.book_id)
+                            .map(|book| book.title.clone())
+                            .unwrap_or_else(|| job.book_id.to_string());
+                        let status_color = match job.status {
+                            aurea_core::JobStatus::Completed => p.success,
+                            aurea_core::JobStatus::Failed => p.error,
+                            aurea_core::JobStatus::Paused => p.warning,
+                            _ => p.primary,
+                        };
                         ui.horizontal(|ui| {
-                            theme::dot(ui, status_color);
-                            ui.label(theme::display(title, 17.0).color(p.ink));
+                            ui.label(
+                                theme::display(format!("{:02}", index + 1), 22.0).color(p.outline),
+                            );
+                            theme::state_dot(ui, status_color);
+                            ui.vertical(|ui| {
+                                ui.label(theme::display(title, 18.0).color(p.ink));
+                                let short = job.id.to_string();
+                                let short = short.get(..8).unwrap_or(&short).to_owned();
+                                ui.label(
+                                    theme::mono(format!("{} · {}", job.voice_id, short))
+                                        .color(p.muted)
+                                        .size(8.5),
+                                )
+                                .on_hover_text(format!("Job {}", job.id));
+                            });
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
                                     ui.label(
                                         theme::mono(job.status.as_str().to_uppercase())
-                                            .color(status_color),
+                                            .color(status_color)
+                                            .size(9.0),
                                     );
-                                    ui.add(
-                                        egui::ProgressBar::new(job.progress)
-                                            .fill(status_color)
-                                            .desired_width(120.0)
-                                            .show_percentage(),
+                                    ui.label(
+                                        theme::mono(format!("{}%", (job.progress * 100.0).round()))
+                                            .color(p.muted)
+                                            .size(8.5),
+                                    );
+                                    theme::segmented_meter(
+                                        ui,
+                                        job.progress,
+                                        140.0,
+                                        14,
+                                        status_color,
+                                        p.surface_high,
                                     );
                                 },
                             );
                         });
-                        ui.horizontal(|ui| {
-                            ui.label(theme::mono(job.voice_id.clone()).color(p.muted));
-                            let short = job.id.to_string();
-                            let short = short.get(..8).unwrap_or(&short).to_owned();
-                            ui.label(theme::mono(short).color(p.muted).size(9.0))
-                                .on_hover_text(format!("Job {}", job.id));
-                        });
-                    });
-                    ui.add_space(6.0);
-                }
-            });
+                        theme::hairline(ui);
+                    }
+                });
+        });
+    }
+}
+
+fn screen_header(ui: &mut egui::Ui, title: &str, meta: &str) {
+    let p = theme::current(ui);
+    ui.horizontal(|ui| {
+        ui.label(theme::display(title, 34.0).color(p.ink));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(theme::mono(meta).color(p.muted).size(8.5));
+        });
+    });
+    ui.add_space(2.0);
+    theme::rule(ui);
+    ui.add_space(6.0);
+}
+
+fn empty_press_art(ui: &mut egui::Ui, p: &theme::Palette) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(250.0, 180.0), egui::Sense::hover());
+    let painter = ui.painter().with_clip_rect(rect);
+    let face =
+        egui::Rect::from_min_size(rect.min + egui::vec2(34.0, 8.0), egui::vec2(150.0, 164.0));
+    painter.rect_filled(
+        egui::Rect::from_min_size(face.min + egui::vec2(5.0, 5.0), face.size()),
+        0.0,
+        p.accent,
+    );
+    painter.rect_filled(face, 0.0, p.inverse_bg);
+    painter.rect_stroke(
+        face,
+        0.0,
+        egui::Stroke::new(1.5, p.border),
+        egui::StrokeKind::Inside,
+    );
+    painter.text(
+        face.min + egui::vec2(14.0, 14.0),
+        egui::Align2::LEFT_TOP,
+        "AUREA",
+        egui::FontId::new(9.0, theme::mono_family()),
+        p.inverse_muted,
+    );
+    painter.text(
+        face.min + egui::vec2(14.0, 44.0),
+        egui::Align2::LEFT_TOP,
+        "Untitled\npress run",
+        egui::FontId::new(24.0, theme::heading_family()),
+        p.inverse_ink,
+    );
+    for line in 0..7 {
+        let height = 8.0 + ((line * 13) % 28) as f32;
+        let bar = egui::Rect::from_min_size(
+            egui::pos2(
+                face.left() + 14.0 + line as f32 * 17.0,
+                face.bottom() - 18.0 - height,
+            ),
+            egui::vec2(9.0, height),
+        );
+        painter.rect_filled(bar, 0.0, if line % 2 == 0 { p.accent } else { p.primary });
+    }
+}
+
+fn draw_waveform(ui: &mut egui::Ui, p: &theme::Palette, waveform: &Waveform) {
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 86.0), egui::Sense::hover());
+    let painter = ui.painter().with_clip_rect(rect);
+    painter.rect_filled(rect, 0.0, p.surface_low);
+    painter.rect_stroke(
+        rect,
+        0.0,
+        egui::Stroke::new(1.0, p.outline),
+        egui::StrokeKind::Inside,
+    );
+    painter.text(
+        rect.min + egui::vec2(8.0, 5.0),
+        egui::Align2::LEFT_TOP,
+        format!(
+            "PEAK WAVEFORM · {} BARS · {:.1} MIN",
+            waveform.buckets.len(),
+            waveform.duration_ms as f64 / 60_000.0
+        ),
+        egui::FontId::new(8.5, theme::mono_family()),
+        p.muted,
+    );
+    let bar_area = egui::Rect::from_min_max(
+        egui::pos2(rect.left() + 1.0, rect.top() + 20.0),
+        egui::pos2(rect.right() - 1.0, rect.bottom() - 2.0),
+    );
+    let baseline_y = bar_area.center().y;
+    painter.hline(
+        bar_area.x_range(),
+        baseline_y,
+        egui::Stroke::new(1.0, p.outline),
+    );
+    let bars = waveform.buckets.len().max(1);
+    let width = bar_area.width() / bars as f32;
+    for (position, peak) in waveform.buckets.iter().enumerate() {
+        let amplitude = (bar_area.height() * 0.46 * f32::from(*peak) / 255.0).max(1.5);
+        let left = bar_area.left() + position as f32 * width;
+        let color = if position % 7 == 0 {
+            p.accent
+        } else {
+            p.primary
+        };
+        painter.rect_filled(
+            egui::Rect::from_min_max(
+                egui::pos2(left, baseline_y - amplitude),
+                egui::pos2(left + (width * 0.64).max(1.0), baseline_y + amplitude),
+            ),
+            0.0,
+            color,
+        );
     }
 }
 
@@ -1407,16 +1851,53 @@ impl eframe::App for StudioApp {
                 ))));
             self.icon_sent = true;
         }
+        self.render(ui);
+    }
+}
+
+impl StudioApp {
+    fn render(&mut self, ui: &mut egui::Ui) {
         self.apply_appearance(ui.ctx());
         self.poll_conversion(ui.ctx());
         self.poll_tasks(ui.ctx());
+
+        let dropped: Vec<PathBuf> = ui.ctx().input(|input| {
+            input
+                .raw
+                .dropped_files
+                .iter()
+                .map(|file| file.path().to_path_buf())
+                .collect()
+        });
+        if let Some(path) = dropped.into_iter().next() {
+            self.tab = Tab::Library;
+            self.apply(Action::Import(path));
+        }
+        let hovering_files = ui.ctx().input(|input| !input.raw.hovered_files.is_empty());
+        if hovering_files {
+            let p = theme::current(ui);
+            egui::Area::new(egui::Id::unique("aurea-drop-overlay"))
+                .order(egui::Order::Foreground)
+                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+                .show(ui.ctx(), |ui| {
+                    egui::Frame::new()
+                        .fill(p.primary)
+                        .stroke(Stroke::new(2.0, p.border))
+                        .inner_margin(egui::Margin::symmetric(28, 18))
+                        .show(ui, |ui| {
+                            ui.label(theme::display("Drop to import", 30.0).color(p.on_primary));
+                            ui.label(theme::mono("EPUB OR PDF").color(p.on_primary).size(10.0));
+                        });
+                });
+        }
+
         let p = theme::current(ui);
         egui::Panel::top("aurea-header")
             .frame(
                 egui::Frame::new()
                     .fill(p.paper)
-                    .inner_margin(egui::Margin::symmetric(24, 10))
-                    .stroke(Stroke::new(1.0, p.border)),
+                    .inner_margin(egui::Margin::symmetric(22, 9))
+                    .stroke(Stroke::new(2.0, p.border)),
             )
             .show(ui, |ui| {
                 self.header(ui);
@@ -1424,9 +1905,8 @@ impl eframe::App for StudioApp {
         egui::Panel::bottom("aurea-footer")
             .frame(
                 egui::Frame::new()
-                    .fill(p.surface_low)
-                    .inner_margin(egui::Margin::symmetric(24, 10))
-                    .stroke(Stroke::new(1.0, p.outline)),
+                    .fill(p.inverse_bg)
+                    .inner_margin(egui::Margin::symmetric(22, 8)),
             )
             .show(ui, |ui| {
                 self.footer(ui);
@@ -1441,9 +1921,7 @@ impl eframe::App for StudioApp {
             });
         self.editor_window(ui.ctx());
     }
-}
 
-impl StudioApp {
     fn editor_window(&mut self, context: &egui::Context) {
         if !self.editor.open {
             return;
@@ -1465,11 +1943,14 @@ impl StudioApp {
         let workspace = self.model.workspace.clone();
         let mut open = self.editor.open;
         let mut event = None;
-        egui::Window::new("EDIT TEXT")
+        let p = theme::current_ui(context);
+        egui::Window::new(format!("PROOFING DESK · {}", book.title.to_uppercase()))
             .open(&mut open)
-            .default_size([940.0, 620.0])
-            .min_size([640.0, 420.0])
+            .default_size([980.0, 640.0])
+            .min_size([680.0, 440.0])
             .resizable(true)
+            .collapsible(false)
+            .frame(theme::window_frame(p))
             .show(context, |ui| {
                 event = self.editor.show(ui, &workspace, &book);
             });
@@ -1499,3 +1980,4 @@ impl StudioApp {
         }
     }
 }
+

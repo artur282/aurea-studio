@@ -1,6 +1,7 @@
 # ADR 0016: Papel design in the desktop shell
 
 **Status:** accepted, 2026-12-12
+**Superseded for the desktop shell:** ADR 0026 replaces these desktop tokens and layout with the Pressing Room direction (2026-12-14).
 **Context:** The Android app uses the "Papel" direction (warm paper, ink, forest green, terracotta, hard shadows, Bricolage/Literata/JetBrains Mono). The egui shell still used default widgets, gray text and blue/purple accents, so the two products looked unrelated.
 
 ## Decision
