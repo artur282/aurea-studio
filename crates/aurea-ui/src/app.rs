@@ -468,19 +468,11 @@ impl StudioApp {
     fn header(&mut self, ui: &mut egui::Ui) {
         let p = theme::current(ui);
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 5.0;
-            ui.label(theme::display("áurea", 32.0).color(p.ink));
-            let (marker, _) = ui.allocate_exact_size(egui::vec2(48.0, 16.0), egui::Sense::hover());
-            ui.painter().rect_filled(marker, 0.0, p.primary);
-            ui.painter().text(
-                marker.center(),
-                egui::Align2::CENTER_CENTER,
-                "STUDIO",
-                egui::FontId::new(8.5, theme::mono_family()),
-                p.on_primary,
-            );
-            ui.add_space(18.0);
-            ui.spacing_mut().item_spacing.x = 5.0;
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.label(theme::display("áurea", 30.0).color(p.ink));
+            ui.label(theme::display("studio", 20.0).color(p.primary));
+            ui.add_space(22.0);
+            ui.spacing_mut().item_spacing.x = 4.0;
             self.nav_button(ui, Tab::Library, "Library");
             self.nav_button(ui, Tab::Voices, "Voices");
             self.nav_button(ui, Tab::Jobs, "Jobs");
@@ -494,8 +486,8 @@ impl StudioApp {
                     self.apply(Action::Refresh);
                 }
                 ui.add_space(4.0);
-                ui.label(theme::mono("LOCAL").color(p.muted).size(9.0));
-                theme::state_dot(ui, p.success);
+                ui.label(theme::mono("Local").color(p.muted))
+                    .on_hover_text("Library, voices and renders stay on this machine");
             });
         });
     }
@@ -511,12 +503,12 @@ impl StudioApp {
             if let Some(state) = state {
                 if state.running {
                     theme::state_dot(ui, p.accent);
-                    ui.label(theme::mono("PRESSING").color(p.inverse_ink).size(9.5));
+                    ui.label(theme::mono("Pressing").color(p.inverse_ink));
                     theme::segmented_meter(ui, state.fraction, 220.0, 24, p.accent, p.outline);
                     ui.label(
                         theme::mono(format!("{:>3}%", (state.fraction * 100.0).round()))
                             .color(p.inverse_ink)
-                            .size(9.5),
+                            .size(12.0),
                     );
                     if ui.add(theme::ghost_button(p, "Cancel")).clicked() {
                         self.apply(Action::Cancel);
@@ -524,7 +516,7 @@ impl StudioApp {
                     ui.label(
                         theme::mono(state.message.clone())
                             .color(p.inverse_muted)
-                            .size(9.0),
+                            .size(12.0),
                     );
                 } else if let Some(outcome) = &state.outcome {
                     match outcome {
@@ -532,12 +524,11 @@ impl StudioApp {
                             theme::state_dot(ui, p.inverse_ink);
                             ui.label(
                                 theme::mono(format!(
-                                    "DONE · {} CHAPTERS · {:.1} MIN",
+                                    "Done · {} chapters · {:.1} min",
                                     outcome.chapters,
                                     outcome.duration_ms as f64 / 60_000.0
                                 ))
-                                .color(p.inverse_ink)
-                                .size(9.5),
+                                .color(p.inverse_ink),
                             );
                             if ui.add(theme::ghost_button(p, "Open folder")).clicked() {
                                 self.apply(Action::OpenOutput(outcome.output_dir.clone()));
@@ -545,13 +536,13 @@ impl StudioApp {
                         }
                         Err(message) => {
                             theme::state_dot(ui, p.accent);
-                            ui.label(theme::mono(message.clone()).color(p.inverse_ink).size(9.5));
+                            ui.label(theme::mono(message.clone()).color(p.inverse_ink).size(12.0));
                         }
                     }
                     ui.label(
                         theme::mono(state.message.clone())
                             .color(p.inverse_muted)
-                            .size(9.0),
+                            .size(12.0),
                     );
                 }
             } else {
@@ -559,20 +550,20 @@ impl StudioApp {
                     || self.model.status.to_lowercase().contains("cannot");
                 theme::state_dot(ui, if has_error { p.accent } else { p.inverse_ink });
                 let status = if self.model.status.trim().is_empty() {
-                    "READY · LOCAL LIBRARY"
+                    "Ready · local library"
                 } else {
                     self.model.status.as_str()
                 };
-                ui.label(
-                    theme::mono(status.to_uppercase())
-                        .color(p.inverse_ink)
-                        .size(9.5),
-                );
+                ui.label(theme::mono(status).color(if has_error {
+                    p.accent
+                } else {
+                    p.inverse_ink
+                }));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
-                        theme::mono("PAPER · INK · SOUND")
+                        theme::mono(format!("Aurea Studio {}", env!("CARGO_PKG_VERSION")))
                             .color(p.inverse_muted)
-                            .size(8.5),
+                            .size(12.0),
                     );
                 });
             }
@@ -592,21 +583,22 @@ impl StudioApp {
             .is_some_and(|handle| handle.snapshot().running);
 
         let count = match books.len() {
-            1 => "1 BOOK ON THE SHELF".to_owned(),
-            count => format!("{count} BOOKS ON THE SHELF"),
+            0 => "No books yet".to_owned(),
+            1 => "1 book on the shelf".to_owned(),
+            count => format!("{count} books on the shelf"),
         };
         screen_header(ui, "Library", &count);
-        ui.add_space(2.0);
 
         theme::inset_frame(ui).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
-                let label = ui.label(theme::mono("ADD BOOK").color(p.muted).size(9.0));
+                let label = ui.label(theme::mono("Add book").color(p.muted).size(12.0));
                 let button_width = 96.0;
                 let input_width = (ui.available_width() - button_width - 22.0).max(140.0);
                 let response = ui
                     .add(
                         egui::TextEdit::singleline(&mut self.import_path)
+                            .font(egui::TextStyle::Monospace)
                             .hint_text("Drop an EPUB or PDF here, or paste its path")
                             .desired_width(input_width),
                     )
@@ -618,7 +610,7 @@ impl StudioApp {
                 }
             });
         });
-        ui.add_space(10.0);
+        ui.add_space(8.0);
 
         if books.is_empty() {
             let available = (ui.available_height() - 8.0).max(250.0);
@@ -635,21 +627,13 @@ impl StudioApp {
                             egui::Layout::top_down(egui::Align::LEFT),
                             |ui| {
                                 ui.add_space(8.0);
-                                ui.label(theme::display("PRESS YOUR", 34.0).color(p.ink));
-                                ui.label(theme::display("FIRST AUDIOBOOK.", 34.0).color(p.primary));
+                                ui.label(theme::display("Press your", 34.0).color(p.ink));
+                                ui.label(theme::display("first audiobook", 34.0).color(p.ink));
                                 ui.add_space(8.0);
                                 ui.label(
                                     theme::body("Drop an EPUB or PDF anywhere in this window, or paste its path above. The library stays local and the voices work offline.")
                                         .color(p.muted),
                                 );
-                                ui.add_space(10.0);
-                                ui.horizontal(|ui| {
-                                    ui.label(theme::mono("EPUB").color(p.ink).size(9.0));
-                                    ui.label(theme::mono("·").color(p.accent));
-                                    ui.label(theme::mono("PDF").color(p.ink).size(9.0));
-                                    ui.label(theme::mono("·").color(p.accent));
-                                    ui.label(theme::mono("OCR FOR SCANS").color(p.ink).size(9.0));
-                                });
                             },
                         );
                         ui.add_space(8.0);
@@ -667,9 +651,11 @@ impl StudioApp {
                     ui.columns(3, |columns| {
                         for (index, column) in columns.iter_mut().enumerate() {
                             let (number, title, detail) = steps[index];
-                            column.label(theme::display(number, 19.0).color(p.primary));
+                            column.label(
+                                theme::mono(number).color(p.primary).size(12.0),
+                            );
                             column.label(theme::display(title, 16.0).color(p.ink));
-                            column.label(theme::body(detail).color(p.muted).size(12.0));
+                            column.label(theme::body(detail).color(p.muted).size(13.0));
                         }
                     });
                 });
@@ -677,6 +663,7 @@ impl StudioApp {
             return;
         }
 
+        let pad = theme::PANEL_PAD;
         let content_height = ui.available_height().max(240.0);
         let shelf_width = (ui.available_width() * 0.30).clamp(236.0, 310.0);
         ui.horizontal_top(|ui| {
@@ -685,29 +672,17 @@ impl StudioApp {
                 egui::Layout::top_down(egui::Align::LEFT),
                 |ui| {
                     theme::panel_frame(ui).show(ui, |ui| {
-                        ui.set_min_width(shelf_width - 28.0);
-                        ui.set_min_height((content_height - 28.0).max(160.0));
-                        ui.horizontal(|ui| {
-                            ui.label(theme::display("Shelf", 20.0).color(p.ink));
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    ui.label(
-                                        theme::mono(format!("{:02}", books.len()))
-                                            .color(p.muted)
-                                            .size(9.5),
-                                    );
-                                },
-                            );
-                        });
+                        ui.set_min_width(shelf_width - pad * 2.0);
+                        ui.set_min_height((content_height - pad * 2.0).max(160.0));
+                        ui.label(theme::display("Shelf", 20.0).color(p.ink));
                         theme::hairline(ui);
-                        let grid_width = (shelf_width - 28.0 - 4.0).max(160.0);
+                        let grid_width = (shelf_width - pad * 2.0 - 4.0).max(160.0);
                         let cover_width = ((grid_width - 12.0) / 2.0).max(70.0);
                         let cover_height = cover_width * 1.36;
                         egui::ScrollArea::vertical()
                             .auto_shrink([false, false])
                             .id_salt("book-shelf-scroll")
-                            .max_height((content_height - 28.0 - 44.0).max(100.0))
+                            .max_height((content_height - pad * 2.0 - 44.0).max(100.0))
                             .show(ui, |ui| {
                                 egui::Grid::new("book-shelf")
                                     .num_columns(2)
@@ -790,18 +765,27 @@ impl StudioApp {
         theme::panel_frame(ui).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.horizontal_top(|ui| {
-                cover::book_jacket(ui, book, index, egui::vec2(136.0, 180.0));
+                cover::book_jacket(ui, book, index, egui::vec2(108.0, 144.0));
                 ui.add_space(6.0);
                 ui.vertical(|ui| {
                     ui.set_min_width(ui.available_width());
                     ui.horizontal(|ui| {
-                        theme::state_dot(ui, p.primary);
-                        ui.label(
-                            theme::mono(format!("{language} · {source_name}"))
-                                .color(p.muted)
-                                .size(9.0),
-                        )
-                        .on_hover_text(book.source_path.display().to_string());
+                        let label_width = (ui.available_width() - 116.0).max(72.0);
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(label_width, 32.0),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                ui.add(
+                                    egui::Label::new(
+                                        theme::mono(format!("{language} · {source_name}"))
+                                            .color(p.muted)
+                                            .size(12.0),
+                                    )
+                                    .truncate(),
+                                )
+                                .on_hover_text(book.source_path.display().to_string());
+                            },
+                        );
                         ui.with_layout(
                             egui::Layout::right_to_left(egui::Align::Center),
                             |ui| {
@@ -822,7 +806,7 @@ impl StudioApp {
                     ui.add_space(4.0);
                     ui.label(theme::display(book.title.clone(), 27.0).color(p.ink));
                     ui.label(
-                        theme::italic(
+                        theme::body(
                             book.author
                                 .clone()
                                 .unwrap_or_else(|| "Unknown author".to_owned()),
@@ -833,16 +817,16 @@ impl StudioApp {
                     ui.add_space(10.0);
                     theme::hairline(ui);
                     ui.horizontal(|ui| {
-                        ui.label(theme::mono("ADDED").color(p.muted).size(8.5));
-                        ui.label(theme::mono(added).color(p.ink).size(9.0));
-                        ui.label(theme::mono("·").color(p.accent));
-                        ui.label(theme::mono("FILE").color(p.muted).size(8.5));
-                        ui.label(theme::mono(short_id).color(p.ink).size(9.0));
+                        ui.label(theme::mono("Added").color(p.muted).size(12.0));
+                        ui.label(theme::mono(added).color(p.ink).size(12.0));
+                        ui.label(theme::mono("·").color(p.accent_ink));
+                        ui.label(theme::mono("File").color(p.muted).size(12.0));
+                        ui.label(theme::mono(short_id).color(p.ink).size(12.0));
                     });
                 });
             });
         });
-        ui.add_space(10.0);
+        ui.add_space(8.0);
 
         theme::panel_frame(ui).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
@@ -850,9 +834,9 @@ impl StudioApp {
                 ui.label(theme::display("Press run", 20.0).color(p.ink));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
-                        theme::mono("VOICE → SPEED → PRESS")
+                        theme::mono("Voice → speed → press")
                             .color(p.muted)
-                            .size(8.5),
+                            .size(12.0),
                     );
                 });
             });
@@ -871,8 +855,8 @@ impl StudioApp {
                 ui.horizontal_top(|ui| {
                     ui.vertical(|ui| {
                         ui.horizontal(|ui| {
-                            ui.label(theme::display("01", 22.0).color(p.primary));
-                            let label = ui.label(theme::mono("VOICE").color(p.muted).size(8.5));
+                            ui.label(theme::display("01", 16.0).color(p.primary));
+                            let label = ui.label(theme::mono("Voice").color(p.muted).size(12.0));
                             let combo = egui::ComboBox::from_id_salt("book-voice")
                                 .width(198.0)
                                 .selected_text(
@@ -891,53 +875,52 @@ impl StudioApp {
                         });
                         ui.label(
                             theme::mono(format!(
-                                "{} · {} · {} HZ",
+                                "{} · {} · {} Hz",
                                 voices[self.voice_index].language,
                                 voices[self.voice_index].quality,
                                 voices[self.voice_index].sample_rate
                             ))
                             .color(p.muted)
-                            .size(8.5),
+                            .size(12.0),
                         );
                     });
                     ui.add_space(10.0);
                     ui.vertical(|ui| {
                         ui.horizontal(|ui| {
-                            ui.label(theme::display("02", 22.0).color(p.primary));
-                            ui.label(theme::mono("SPEED").color(p.muted).size(8.5));
+                            ui.label(theme::display("02", 16.0).color(p.primary));
+                            ui.add(
+                                egui::Slider::new(&mut self.speed, 0.5..=2.0)
+                                    .max_decimals(2)
+                                    .trailing_fill(true)
+                                    .text("Speed"),
+                            );
                         });
-                        ui.add(
-                            egui::Slider::new(&mut self.speed, 0.5..=2.0)
-                                .max_decimals(2)
-                                .trailing_fill(true)
-                                .text("Speed"),
-                        );
                     });
                 });
                 let bed = if self.background_path.trim().is_empty() {
-                    "NO BACKGROUND BED"
+                    "No background bed"
                 } else {
-                    "BACKGROUND BED ON"
+                    "Background bed on"
                 };
                 ui.horizontal(|ui| {
                     if running {
                         theme::state_dot(ui, p.accent);
-                        ui.label(theme::mono("CONVERSION RUNNING").color(p.accent).size(9.0));
+                        ui.label(theme::mono("Conversion running").color(p.accent_ink));
                     } else if has_bundle {
                         ui.label(
-                            theme::mono("UNCHANGED CHAPTERS ARE REUSED ON RE-RENDER")
+                            theme::mono("Unchanged chapters are reused")
                                 .color(p.muted)
-                                .size(8.5),
+                                .size(12.0),
                         );
                     } else {
-                        ui.label(theme::mono("READY TO PRESS").color(p.muted).size(8.5));
+                        ui.label(theme::mono("Ready to press").color(p.muted).size(12.0));
                     }
-                    ui.label(theme::mono(format!("· {bed}")).color(p.muted).size(8.5));
+                    ui.label(theme::mono(format!("· {bed}")).color(p.muted).size(12.0));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let action_label = if has_bundle {
-                            "RE-RENDER BOOK"
+                            "Re-render book"
                         } else {
-                            "PRESS BOOK"
+                            "Press book"
                         };
                         let help = if has_bundle {
                             "Reuse unchanged chapters and re-synthesize only the edited ones"
@@ -964,7 +947,7 @@ impl StudioApp {
                 });
             }
         });
-        ui.add_space(10.0);
+        ui.add_space(8.0);
 
         if has_bundle {
             theme::panel_frame(ui).show(ui, |ui| {
@@ -973,15 +956,15 @@ impl StudioApp {
                     ui.label(theme::display("Mastering", 20.0).color(p.ink));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
-                            theme::mono("BUNDLE · M4B · MP3 · SIDECARS")
+                            theme::mono("Bundle · M4B · MP3 · sidecars")
                                 .color(p.muted)
-                                .size(8.5),
+                                .size(12.0),
                         );
                     });
                 });
                 theme::hairline(ui);
                 ui.horizontal(|ui| {
-                    ui.label(theme::mono("FORMAT").color(p.muted).size(8.5));
+                    ui.label(theme::mono("Format").color(p.muted).size(12.0));
                     ui.spacing_mut().item_spacing.x = 4.0;
                     if ui
                         .add(theme::nav_tab(p, self.export_format.is_none(), "Bundle"))
@@ -1011,10 +994,11 @@ impl StudioApp {
                     }
                 });
                 ui.horizontal(|ui| {
-                    let label = ui.label(theme::mono("EXPORT TO").color(p.muted).size(8.5));
+                    let label = ui.label(theme::mono("Export to").color(p.muted).size(12.0));
                     let width = (ui.available_width() - 145.0).max(150.0);
                     ui.add(
                         egui::TextEdit::singleline(&mut self.export_path)
+                            .font(egui::TextStyle::Monospace)
                             .hint_text("/media/usb or /path/to/export")
                             .desired_width(width),
                     )
@@ -1029,7 +1013,7 @@ impl StudioApp {
                         if ui
                             .add_enabled(
                                 !busy,
-                                theme::primary_button(p, format!("EXPORT {}", format.label())),
+                                theme::primary_button(p, format!("Export {}", format.label())),
                             )
                             .on_hover_text("Export one audiobook file with chapters and cover")
                             .clicked()
@@ -1044,7 +1028,7 @@ impl StudioApp {
                         }
                     } else {
                         if ui
-                            .add_enabled(!busy, theme::primary_button(p, "EXPORT FOLDER"))
+                            .add_enabled(!busy, theme::primary_button(p, "Export folder"))
                             .on_hover_text("Copy the bundle into a folder")
                             .clicked()
                         {
@@ -1057,7 +1041,7 @@ impl StudioApp {
                             });
                         }
                         if ui
-                            .add_enabled(!busy, theme::ghost_button(p, "EXPORT ZIP"))
+                            .add_enabled(!busy, theme::ghost_button(p, "Export zip"))
                             .on_hover_text("Create a zip of the bundle")
                             .clicked()
                         {
@@ -1106,9 +1090,9 @@ impl StudioApp {
                 ui.horizontal(|ui| {
                     ui.label(theme::display("Mastering", 19.0).color(p.ink));
                     ui.label(
-                        theme::mono("M4B, MP3, BUNDLE AND WAVEFORM UNLOCK AFTER THE FIRST PRESS")
+                        theme::mono("M4B, MP3, bundle and waveform unlock after the first press")
                             .color(p.muted)
-                            .size(8.5),
+                            .size(12.0),
                     );
                 });
             });
@@ -1117,6 +1101,7 @@ impl StudioApp {
 
     fn voices(&mut self, ui: &mut egui::Ui) {
         let p = theme::current(ui);
+        let pad = theme::PANEL_PAD;
         let mut action: Option<Action> = None;
         let installed = self.model.voices.clone();
         let piper = aurea_voices::resolve_piper(&self.model.workspace.bin_dir());
@@ -1124,12 +1109,12 @@ impl StudioApp {
         let idle = task.as_ref().is_none_or(|task| !task.running);
 
         let meta = format!(
-            "{} INSTALLED · {}",
+            "{} installed · {}",
             installed.len(),
             if piper.is_ok() {
-                "PIPER READY"
+                "Piper ready"
             } else {
-                "PIPER MISSING"
+                "Piper missing"
             }
         );
         screen_header(ui, "Casting", &meta);
@@ -1151,7 +1136,7 @@ impl StudioApp {
                         p.accent,
                         p.surface_high,
                     );
-                    ui.label(theme::mono(task.message.clone()).color(p.muted).size(9.0));
+                    ui.label(theme::mono(task.message.clone()).color(p.muted).size(12.0));
                 });
                 ui.add_space(8.0);
             }
@@ -1167,9 +1152,9 @@ impl StudioApp {
                 egui::Layout::top_down(egui::Align::LEFT),
                 |ui| {
                     theme::panel_frame(ui).show(ui, |ui| {
-                        ui.set_min_width(left_width - 28.0);
-                        ui.set_max_width(left_width - 28.0);
-                        ui.set_min_height((content_height - 28.0).max(160.0));
+                        ui.set_min_width(left_width - pad * 2.0);
+                        ui.set_max_width(left_width - pad * 2.0);
+                        ui.set_min_height((content_height - pad * 2.0).max(160.0));
                         ui.horizontal(|ui| {
                             ui.label(theme::display("On this machine", 19.0).color(p.ink));
                             ui.with_layout(
@@ -1187,9 +1172,9 @@ impl StudioApp {
                         });
                         theme::hairline(ui);
                         egui::ScrollArea::vertical()
-                            .auto_shrink([false, false])
+                            .auto_shrink([false, true])
                             .id_salt("installed-voices")
-                            .max_height((content_height - 28.0 - 172.0).max(64.0))
+                            .max_height((content_height - pad * 2.0 - 210.0).max(64.0))
                             .show(ui, |ui| {
                                 if installed.is_empty() {
                                     ui.label(
@@ -1200,42 +1185,40 @@ impl StudioApp {
                                     );
                                 }
                                 for voice in &installed {
-                                    ui.horizontal(|ui| {
-                                        theme::state_dot(ui, p.success);
-                                        ui.vertical(|ui| {
-                                            ui.label(
-                                                theme::mono(voice.id.clone())
-                                                    .color(p.ink)
-                                                    .size(10.5),
-                                            );
-                                            ui.label(
-                                                theme::mono(format!(
-                                                    "{} · {} · {} HZ",
-                                                    voice.language,
-                                                    voice.quality,
-                                                    voice.sample_rate
-                                                ))
-                                                .color(p.muted)
-                                                .size(8.5),
-                                            );
-                                        });
+                                    ui.vertical(|ui| {
+                                        ui.label(
+                                            theme::mono(voice.id.clone())
+                                                .color(p.ink)
+                                                .size(12.0),
+                                        );
+                                        ui.label(
+                                            theme::mono(format!(
+                                                "{} · {} · {} Hz",
+                                                voice.language,
+                                                voice.quality,
+                                                voice.sample_rate
+                                            ))
+                                            .color(p.muted)
+                                            .size(12.0),
+                                        );
                                     });
                                 }
                             });
                         theme::hairline(ui);
                         ui.label(
-                            theme::mono("INSTALL LOCAL FOLDER")
+                            theme::mono("Install local folder")
                                 .color(p.muted)
-                                .size(8.5),
+                                .size(12.0),
                         );
                         let label = ui.label(
-                            theme::mono("A folder with one .onnx model and its .onnx.json config")
+                            theme::body("A folder with one .onnx model and its .onnx.json config")
                                 .color(p.muted)
-                                .size(8.5),
+                                .size(13.0),
                         );
                         let edit = ui
                             .add(
                                 egui::TextEdit::singleline(&mut self.voice_path)
+                                    .font(egui::TextStyle::Monospace)
                                     .hint_text("/path/to/voice-folder")
                                     .desired_width(ui.available_width()),
                             )
@@ -1261,9 +1244,9 @@ impl StudioApp {
                 egui::Layout::top_down(egui::Align::LEFT),
                 |ui| {
                 theme::panel_frame(ui).show(ui, |ui| {
-                    ui.set_min_width(right_width - 28.0);
-                    ui.set_max_width(right_width - 28.0);
-                    ui.set_min_height((content_height - 28.0).max(160.0));
+                    ui.set_min_width(right_width - pad * 2.0);
+                    ui.set_max_width(right_width - pad * 2.0);
+                    ui.set_min_height((content_height - pad * 2.0).max(160.0));
                     ui.horizontal(|ui| {
                         ui.label(theme::display("Public catalog", 19.0).color(p.ink));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1284,10 +1267,11 @@ impl StudioApp {
                         });
                     });
                     ui.horizontal(|ui| {
-                        let label = ui.label(theme::mono("SEARCH").color(p.muted).size(8.5));
+                        let label = ui.label(theme::mono("Search").color(p.muted).size(12.0));
                         let width = (ui.available_width() - 10.0).max(120.0);
                         ui.add(
                             egui::TextEdit::singleline(&mut self.catalog_search)
+                                .font(egui::TextStyle::Monospace)
                                 .hint_text("es, medium, davefx…")
                                 .desired_width(width),
                         )
@@ -1297,14 +1281,14 @@ impl StudioApp {
                     if let Some(catalog) = &self.catalog {
                         let results = catalog.search(&self.catalog_search);
                         ui.label(
-                            theme::mono(format!("{} VOICES MATCH", results.len()))
+                            theme::mono(format!("{} voices match", results.len()))
                                 .color(p.muted)
-                                .size(8.5),
+                                .size(12.0),
                         );
                         egui::ScrollArea::vertical()
                             .auto_shrink([false, false])
                             .id_salt("voice-catalog")
-                            .max_height((content_height - 28.0 - 126.0).max(64.0))
+                            .max_height((content_height - pad * 2.0 - 132.0).max(64.0))
                             .show(ui, |ui| {
                                 for entry in results.iter().take(80) {
                                     ui.horizontal(|ui| {
@@ -1321,7 +1305,7 @@ impl StudioApp {
                                                     entry.total_size() as f64 / 1_000_000.0
                                                 ))
                                                 .color(p.muted)
-                                                .size(8.5),
+                                                .size(12.0),
                                             );
                                         });
                                         ui.with_layout(
@@ -1377,13 +1361,14 @@ impl StudioApp {
 
     fn settings(&mut self, ui: &mut egui::Ui) {
         let p = theme::current(ui);
+        let pad = theme::PANEL_PAD;
         let root = self.model.workspace.root().to_path_buf();
         let installed = self.model.voices.clone();
 
         screen_header(
             ui,
             "Settings",
-            "LOCAL PREFERENCES · STORED IN THE LIBRARY DATABASE",
+            "Local preferences · stored in the library database",
         );
         ui.horizontal(|ui| {
             if ui.add(theme::primary_button(p, "Save settings")).clicked() {
@@ -1425,37 +1410,39 @@ impl StudioApp {
                         .max_width(left_width)
                         .id_salt("settings-form")
                         .show(ui, |ui| {
-                            let form_width = (left_width - 28.0 - 12.0).max(240.0);
+                            let form_width = (left_width - pad * 2.0 - 12.0).max(240.0);
                             theme::panel_frame(ui).show(ui, |ui| {
                                 ui.set_min_width(form_width);
                                 ui.set_max_width(form_width);
                                 ui.label(theme::display("Folders", 19.0).color(p.ink));
                                 theme::hairline(ui);
-                                let output_label =
-                                    ui.label(theme::mono("OUTPUT FOLDER").color(p.muted).size(8.5));
+                                let output_label = ui
+                                    .label(theme::mono("Output folder").color(p.muted).size(12.0));
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.output_path)
+                                        .font(egui::TextStyle::Monospace)
                                         .hint_text("/path/to/output")
                                         .desired_width(form_width),
                                 )
                                 .labelled_by(output_label.id);
                                 ui.add_space(4.0);
-                                let export_label =
-                                    ui.label(theme::mono("EXPORT FOLDER").color(p.muted).size(8.5));
+                                let export_label = ui
+                                    .label(theme::mono("Export folder").color(p.muted).size(12.0));
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.export_path)
+                                        .font(egui::TextStyle::Monospace)
                                         .hint_text("/media/usb or /path/to/export")
                                         .desired_width(form_width),
                                 )
                                 .labelled_by(export_label.id);
                                 ui.add_space(4.0);
                                 ui.horizontal(|ui| {
-                                    ui.label(theme::mono("DATA ROOT").color(p.muted).size(8.5));
+                                    ui.label(theme::mono("Data root").color(p.muted).size(12.0));
                                     ui.add(
                                         egui::Label::new(
                                             theme::mono(root.display().to_string())
                                                 .color(p.muted)
-                                                .size(8.5),
+                                                .size(12.0),
                                         )
                                         .truncate(),
                                     )
@@ -1473,7 +1460,7 @@ impl StudioApp {
                                 theme::hairline(ui);
                                 ui.horizontal(|ui| {
                                     let label =
-                                        ui.label(theme::mono("VOICE").color(p.muted).size(8.5));
+                                        ui.label(theme::mono("Voice").color(p.muted).size(12.0));
                                     if installed.is_empty() {
                                         ui.label(
                                             theme::body(
@@ -1486,7 +1473,9 @@ impl StudioApp {
                                             self.voice_index = 0;
                                         }
                                         let combo = egui::ComboBox::from_id_salt("settings-voice")
-                                            .selected_text(&installed[self.voice_index].id)
+                                            .selected_text(theme::mono(
+                                                &installed[self.voice_index].id,
+                                            ))
                                             .width(230.0)
                                             .show_ui(ui, |ui| {
                                                 for (index, voice) in installed.iter().enumerate() {
@@ -1514,10 +1503,11 @@ impl StudioApp {
                                     "Reuse unchanged chapters when editing and re-rendering",
                                 );
                                 let background_label = ui.label(
-                                    theme::mono("BACKGROUND AUDIO").color(p.muted).size(8.5),
+                                    theme::mono("Background audio").color(p.muted).size(12.0),
                                 );
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.background_path)
+                                        .font(egui::TextStyle::Monospace)
                                         .hint_text("/path/to/ambient.ogg (optional)")
                                         .desired_width(form_width),
                                 )
@@ -1540,7 +1530,7 @@ impl StudioApp {
                                 ui.label(theme::display("Appearance", 19.0).color(p.ink));
                                 theme::hairline(ui);
                                 ui.horizontal(|ui| {
-                                    ui.label(theme::mono("THEME").color(p.muted).size(8.5));
+                                    ui.label(theme::mono("Theme").color(p.muted).size(12.0));
                                     self.theme_choice(ui, p, Theme::System, "System");
                                     self.theme_choice(ui, p, Theme::Light, "Light");
                                     self.theme_choice(ui, p, Theme::Dark, "Dark");
@@ -1556,7 +1546,7 @@ impl StudioApp {
                                         "Preview updates immediately; Save settings persists it.",
                                     )
                                     .color(p.muted)
-                                    .size(12.0),
+                                    .size(13.0),
                                 );
                             });
                         });
@@ -1567,57 +1557,56 @@ impl StudioApp {
                 egui::vec2(right_width, content_height),
                 egui::Layout::top_down(egui::Align::LEFT),
                 |ui| {
-                    theme::panel_frame(ui).show(ui, |ui| {
-                        ui.set_min_width(right_width - 28.0);
-                        ui.set_max_width(right_width - 28.0);
-                        ui.label(theme::mono("TYPE SPECIMEN").color(p.muted).size(8.5));
-                        theme::hairline(ui);
-                        ui.label(theme::display("áurea", 42.0).color(p.ink));
-                        ui.label(theme::display("studio", 26.0).color(p.primary));
-                        ui.add_space(6.0);
-                        ui.label(
-                            theme::italic("A local press for books that speak.")
-                                .color(p.ink)
-                                .size(14.0),
-                        );
-                        ui.add_space(8.0);
-                        ui.label(
-                            theme::mono("BRICOLAGE · LITERATA · JETBRAINS MONO")
-                                .color(p.muted)
-                                .size(8.0),
-                        );
-                        theme::hairline(ui);
-                        ui.horizontal(|ui| {
-                            let swatches = [
-                                ("PAPER", p.paper),
-                                ("INK", p.ink),
-                                ("BLUE", p.primary),
-                                ("SIGNAL", p.accent),
-                            ];
-                            for (name, color) in swatches {
-                                ui.vertical(|ui| {
-                                    let (rect, _) = ui.allocate_exact_size(
-                                        egui::vec2(38.0, 24.0),
-                                        egui::Sense::hover(),
-                                    );
-                                    ui.painter().rect_filled(rect, 0.0, color);
-                                    ui.painter().rect_stroke(
-                                        rect,
-                                        0.0,
-                                        egui::Stroke::new(1.0, p.border),
-                                        egui::StrokeKind::Inside,
-                                    );
-                                    ui.label(theme::mono(name).color(p.muted).size(7.0));
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .id_salt("settings-specimen")
+                        .show(ui, |ui| {
+                            theme::panel_frame(ui).show(ui, |ui| {
+                                ui.set_min_width(right_width - pad * 2.0);
+                                ui.set_max_width(right_width - pad * 2.0);
+                                ui.label(theme::mono("Type specimen").color(p.muted).size(12.0));
+                                theme::hairline(ui);
+                                ui.label(theme::display("áurea", 42.0).color(p.ink));
+                                ui.label(theme::display("studio", 26.0).color(p.primary));
+                                ui.add_space(6.0);
+                                ui.label(
+                                    theme::body("A local press for books that speak")
+                                        .color(p.ink)
+                                        .size(14.0),
+                                );
+                                ui.add_space(8.0);
+                                ui.label(
+                                    theme::mono("Bricolage Grotesque · Literata\nJetBrains Mono")
+                                        .color(p.muted)
+                                        .size(11.5),
+                                );
+                                theme::hairline(ui);
+                                ui.horizontal(|ui| {
+                                    let swatches = [
+                                        ("Paper", p.paper),
+                                        ("Ink", p.ink),
+                                        ("Blue", p.primary),
+                                        ("Signal", p.accent),
+                                    ];
+                                    for (name, color) in swatches {
+                                        ui.vertical(|ui| {
+                                            let (rect, _) = ui.allocate_exact_size(
+                                                egui::vec2(38.0, 24.0),
+                                                egui::Sense::hover(),
+                                            );
+                                            ui.painter().rect_filled(rect, 0.0, color);
+                                            ui.painter().rect_stroke(
+                                                rect,
+                                                0.0,
+                                                egui::Stroke::new(1.0, p.border),
+                                                egui::StrokeKind::Inside,
+                                            );
+                                            ui.label(theme::mono(name).color(p.muted).size(11.0));
+                                        });
+                                    }
                                 });
-                            }
+                            });
                         });
-                        ui.add_space(6.0);
-                        ui.label(
-                            theme::mono("PRESS ROOM · EDITION 2026")
-                                .color(p.muted)
-                                .size(8.0),
-                        );
-                    });
                 },
             );
         });
@@ -1645,8 +1634,8 @@ impl StudioApp {
         let jobs = self.model.jobs.clone();
         let books = self.model.books.clone();
         let meta = match jobs.len() {
-            1 => "1 RUN".to_owned(),
-            count => format!("{count} RUNS"),
+            1 => "1 run".to_owned(),
+            count => format!("{count} runs"),
         };
         screen_header(ui, "Press log", &meta);
         ui.label(
@@ -1656,7 +1645,7 @@ impl StudioApp {
         if jobs.is_empty() {
             theme::panel_frame(ui).show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
-                ui.label(theme::display("No presses yet.", 24.0).color(p.ink));
+                ui.label(theme::display("No presses yet", 24.0).color(p.ink));
                 ui.label(
                     theme::body("Convert a book from the Library and its run will appear here.")
                         .color(p.muted),
@@ -1679,15 +1668,19 @@ impl StudioApp {
                             .find(|book| book.id == job.book_id)
                             .map(|book| book.title.clone())
                             .unwrap_or_else(|| job.book_id.to_string());
-                        let status_color = match job.status {
-                            aurea_core::JobStatus::Completed => p.success,
-                            aurea_core::JobStatus::Failed => p.error,
-                            aurea_core::JobStatus::Paused => p.warning,
-                            _ => p.primary,
+                        let (status_label, status_color) = match job.status {
+                            aurea_core::JobStatus::Completed => ("Completed", p.success),
+                            aurea_core::JobStatus::Failed => ("Failed", p.error),
+                            aurea_core::JobStatus::Paused => ("Paused", p.warning),
+                            aurea_core::JobStatus::Queued => ("Queued", p.primary),
+                            aurea_core::JobStatus::Running => ("Running", p.primary),
+                            aurea_core::JobStatus::Cancelled => ("Cancelled", p.muted),
                         };
                         ui.horizontal(|ui| {
                             ui.label(
-                                theme::display(format!("{:02}", index + 1), 22.0).color(p.outline),
+                                theme::mono(format!("{:02}", index + 1))
+                                    .color(p.muted)
+                                    .size(12.0),
                             );
                             theme::state_dot(ui, status_color);
                             ui.vertical(|ui| {
@@ -1697,7 +1690,7 @@ impl StudioApp {
                                 ui.label(
                                     theme::mono(format!("{} · {}", job.voice_id, short))
                                         .color(p.muted)
-                                        .size(8.5),
+                                        .size(12.0),
                                 )
                                 .on_hover_text(format!("Job {}", job.id));
                             });
@@ -1705,14 +1698,12 @@ impl StudioApp {
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
                                     ui.label(
-                                        theme::mono(job.status.as_str().to_uppercase())
-                                            .color(status_color)
-                                            .size(9.0),
+                                        theme::mono(status_label).color(status_color).size(12.0),
                                     );
                                     ui.label(
                                         theme::mono(format!("{}%", (job.progress * 100.0).round()))
                                             .color(p.muted)
-                                            .size(8.5),
+                                            .size(12.0),
                                     );
                                     theme::segmented_meter(
                                         ui,
@@ -1735,14 +1726,14 @@ impl StudioApp {
 fn screen_header(ui: &mut egui::Ui, title: &str, meta: &str) {
     let p = theme::current(ui);
     ui.horizontal(|ui| {
-        ui.label(theme::display(title, 34.0).color(p.ink));
+        ui.label(theme::display(title, 30.0).color(p.ink));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(theme::mono(meta).color(p.muted).size(8.5));
+            ui.label(theme::mono(meta).color(p.muted).size(12.0));
         });
     });
     ui.add_space(2.0);
     theme::rule(ui);
-    ui.add_space(6.0);
+    ui.add_space(4.0);
 }
 
 fn empty_press_art(ui: &mut egui::Ui, p: &theme::Palette) {
@@ -1765,8 +1756,8 @@ fn empty_press_art(ui: &mut egui::Ui, p: &theme::Palette) {
     painter.text(
         face.min + egui::vec2(14.0, 14.0),
         egui::Align2::LEFT_TOP,
-        "AUREA",
-        egui::FontId::new(9.0, theme::mono_family()),
+        "áurea",
+        egui::FontId::new(10.0, theme::mono_family()),
         p.inverse_muted,
     );
     painter.text(
@@ -1785,7 +1776,7 @@ fn empty_press_art(ui: &mut egui::Ui, p: &theme::Palette) {
             ),
             egui::vec2(9.0, height),
         );
-        painter.rect_filled(bar, 0.0, if line % 2 == 0 { p.accent } else { p.primary });
+        painter.rect_filled(bar, 0.0, p.accent);
     }
 }
 
@@ -1804,11 +1795,11 @@ fn draw_waveform(ui: &mut egui::Ui, p: &theme::Palette, waveform: &Waveform) {
         rect.min + egui::vec2(8.0, 5.0),
         egui::Align2::LEFT_TOP,
         format!(
-            "PEAK WAVEFORM · {} BARS · {:.1} MIN",
+            "Peak waveform · {} bars · {:.1} min",
             waveform.buckets.len(),
             waveform.duration_ms as f64 / 60_000.0
         ),
-        egui::FontId::new(8.5, theme::mono_family()),
+        egui::FontId::new(12.0, theme::mono_family()),
         p.muted,
     );
     let bar_area = egui::Rect::from_min_max(
@@ -1826,18 +1817,13 @@ fn draw_waveform(ui: &mut egui::Ui, p: &theme::Palette, waveform: &Waveform) {
     for (position, peak) in waveform.buckets.iter().enumerate() {
         let amplitude = (bar_area.height() * 0.46 * f32::from(*peak) / 255.0).max(1.5);
         let left = bar_area.left() + position as f32 * width;
-        let color = if position % 7 == 0 {
-            p.accent
-        } else {
-            p.primary
-        };
         painter.rect_filled(
             egui::Rect::from_min_max(
                 egui::pos2(left, baseline_y - amplitude),
                 egui::pos2(left + (width * 0.64).max(1.0), baseline_y + amplitude),
             ),
             0.0,
-            color,
+            p.primary,
         );
     }
 }
@@ -1886,7 +1872,7 @@ impl StudioApp {
                         .inner_margin(egui::Margin::symmetric(28, 18))
                         .show(ui, |ui| {
                             ui.label(theme::display("Drop to import", 30.0).color(p.on_primary));
-                            ui.label(theme::mono("EPUB OR PDF").color(p.on_primary).size(10.0));
+                            ui.label(theme::mono("EPUB or PDF").color(p.on_primary).size(12.0));
                         });
                 });
         }
@@ -1896,7 +1882,7 @@ impl StudioApp {
             .frame(
                 egui::Frame::new()
                     .fill(p.paper)
-                    .inner_margin(egui::Margin::symmetric(22, 9))
+                    .inner_margin(egui::Margin::symmetric(24, 8))
                     .stroke(Stroke::new(2.0, p.border)),
             )
             .show(ui, |ui| {
@@ -1906,7 +1892,7 @@ impl StudioApp {
             .frame(
                 egui::Frame::new()
                     .fill(p.inverse_bg)
-                    .inner_margin(egui::Margin::symmetric(22, 8)),
+                    .inner_margin(egui::Margin::symmetric(24, 8)),
             )
             .show(ui, |ui| {
                 self.footer(ui);
@@ -1944,7 +1930,7 @@ impl StudioApp {
         let mut open = self.editor.open;
         let mut event = None;
         let p = theme::current_ui(context);
-        egui::Window::new(format!("PROOFING DESK · {}", book.title.to_uppercase()))
+        egui::Window::new(format!("Proofing desk · {}", book.title))
             .open(&mut open)
             .default_size([980.0, 640.0])
             .min_size([680.0, 440.0])

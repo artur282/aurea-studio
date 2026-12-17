@@ -389,10 +389,10 @@ fn navigation_tabs_are_accessible_and_clickable() {
     let app = populated_app_named("navigation");
     let mut harness = build_harness(app, false);
     harness.run();
-    harness.get_by_label("VOICES").click();
+    harness.get_by_label("Voices").click();
     harness.run();
     assert_eq!(harness.state().tab, Tab::Voices);
-    harness.get_by_label("SETTINGS").click();
+    harness.get_by_label("Settings").click();
     harness.run();
     assert_eq!(harness.state().tab, Tab::Settings);
     drop(harness);

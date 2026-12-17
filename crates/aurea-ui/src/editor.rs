@@ -333,7 +333,7 @@ impl ChapterEditor {
                                         ui.label(
                                             theme::mono(format!("{:02}", chapters.len()))
                                                 .color(p.muted)
-                                                .size(8.5),
+                                                .size(12.0),
                                         );
                                     },
                                 );
@@ -391,7 +391,7 @@ impl ChapterEditor {
                             .color(p.ink),
                     );
                     if chapters[selected].2 {
-                        ui.label(theme::mono("EDITED").color(p.accent).size(8.5));
+                        ui.label(theme::mono("Edited").color(p.accent_ink).size(12.0));
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
@@ -407,9 +407,10 @@ impl ChapterEditor {
                         }
                         if ui
                             .add_enabled(
-                                selected > 0,
+                                chapters[selected].2,
                                 theme::ghost_button(p, "Restore chapter"),
                             )
+                            .on_hover_text("Restore this chapter from the imported source")
                             .clicked()
                         {
                             restore = true;
@@ -483,7 +484,7 @@ impl ChapterEditor {
                             .show(ui, |ui| {
                                 ui.set_min_width(ui.available_width());
                                 let title_label =
-                                    ui.label(theme::mono("CHAPTER TITLE").color(p.muted).size(8.5));
+                                    ui.label(theme::mono("Chapter title").color(p.muted).size(12.0));
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.title)
                                         .hint_text("Chapter title")
@@ -499,9 +500,9 @@ impl ChapterEditor {
                                             egui::Layout::left_to_right(egui::Align::Center),
                                             |ui| {
                                                 let chapter_label = ui.label(
-                                                    theme::mono("CHAPTER VOICE")
+                                                    theme::mono("Chapter voice")
                                                         .color(p.muted)
-                                                        .size(8.5),
+                                                        .size(12.0),
                                                 );
                                                 let chapter_combo = voice_combo(
                                                     ui,
@@ -517,9 +518,9 @@ impl ChapterEditor {
                                             egui::Layout::left_to_right(egui::Align::Center),
                                             |ui| {
                                                 let dialogue_label = ui.label(
-                                                    theme::mono("DIALOGUE VOICE")
+                                                    theme::mono("Dialogue voice")
                                                         .color(p.muted)
-                                                        .size(8.5),
+                                                        .size(12.0),
                                                 );
                                                 let dialogue_combo = voice_combo(
                                                     ui,
@@ -544,11 +545,9 @@ impl ChapterEditor {
                                             let mut number_id = None;
                                             ui.horizontal(|ui| {
                                                 let number_label = ui.label(
-                                                    theme::display(
-                                                        format!("{:02}", position + 1),
-                                                        16.0,
-                                                    )
-                                                    .color(p.primary),
+                                                    theme::mono(format!("{:02}", position + 1))
+                                                        .color(p.primary)
+                                                        .size(12.0),
                                                 );
                                                 number_id = Some(number_label.id);
                                                 let _ = number_label.id;
@@ -566,9 +565,9 @@ impl ChapterEditor {
                                                         p.accent,
                                                     );
                                                     ui.label(
-                                                        theme::mono("EDITED")
-                                                            .color(p.accent)
-                                                            .size(8.0),
+                                                        theme::mono("Edited")
+                                                            .color(p.accent_ink)
+                                                            .size(12.0),
                                                     );
                                                 } else {
                                                     ui.add_space(38.0);
@@ -611,9 +610,9 @@ impl ChapterEditor {
                                                 if original != &draft.text {
                                                     ui.add_space(1.0);
                                                     ui.label(
-                                                        theme::mono(format!("was: {original}"))
+                                                        theme::mono(format!("Was: {original}"))
                                                             .color(p.muted)
-                                                            .size(9.0)
+                                                            .size(12.0)
                                                             .strikethrough(),
                                                     );
                                                     ui.add_space(1.0);
@@ -650,13 +649,13 @@ impl ChapterEditor {
                                             if original != &self.title {
                                                 any = true;
                                                 ui.label(
-                                                    theme::mono("TITLE")
+                                                    theme::mono("Title")
                                                         .color(p.muted)
-                                                        .size(8.5),
+                                                        .size(12.0),
                                                 );
                                                 ui.label(
                                                     theme::body(original.clone())
-                                                        .color(p.accent)
+                                                        .color(p.accent_ink)
                                                         .size(13.0)
                                                         .strikethrough(),
                                                 );
@@ -676,15 +675,15 @@ impl ChapterEditor {
                                                 any = true;
                                                 ui.label(
                                                     theme::mono(format!(
-                                                        "SENTENCE {:02}",
+                                                        "Sentence {:02}",
                                                         position + 1
                                                     ))
                                                     .color(p.muted)
-                                                    .size(8.5),
+                                                    .size(12.0),
                                                 );
                                                 ui.label(
                                                     theme::body(original.clone())
-                                                        .color(p.accent)
+                                                        .color(p.accent_ink)
                                                         .size(13.0)
                                                         .strikethrough(),
                                                 );
@@ -725,9 +724,9 @@ impl ChapterEditor {
                                     ui.set_min_width(ui.available_width());
                                     ui.horizontal(|ui| {
                                         let pattern_label = ui.label(
-                                            theme::mono("WRITTEN")
+                                            theme::mono("Written")
                                                 .color(p.muted)
-                                                .size(8.5),
+                                                .size(12.0),
                                         );
                                         ui.add(
                                             egui::TextEdit::singleline(
@@ -738,9 +737,9 @@ impl ChapterEditor {
                                         )
                                         .labelled_by(pattern_label.id);
                                         let spoken_label = ui.label(
-                                            theme::mono("SPOKEN")
+                                            theme::mono("Spoken")
                                                 .color(p.muted)
-                                                .size(8.5),
+                                                .size(12.0),
                                         );
                                         ui.add(
                                             egui::TextEdit::singleline(
@@ -789,7 +788,7 @@ impl ChapterEditor {
                                                     .color(p.ink),
                                                 );
                                                 ui.label(
-                                                    theme::mono("→").color(p.accent),
+                                                    theme::mono("→").color(p.accent_ink),
                                                 );
                                                 ui.label(
                                                     theme::body(
@@ -883,7 +882,7 @@ impl ChapterEditor {
                     ui.label(
                         theme::mono(self.status.clone())
                             .color(p.muted)
-                            .size(9.0),
+                            .size(12.0),
                     );
                 }
             });

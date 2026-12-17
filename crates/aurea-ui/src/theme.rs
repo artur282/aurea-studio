@@ -23,6 +23,8 @@ pub struct Palette {
     pub on_primary: Color32,
     pub accent: Color32,
     pub on_accent: Color32,
+    /// High-contrast vermilion for accent-coloured text on light paper.
+    pub accent_ink: Color32,
     pub warning: Color32,
     pub border: Color32,
     pub outline: Color32,
@@ -46,6 +48,7 @@ pub const LIGHT: Palette = Palette {
     on_primary: Color32::from_rgb(0xF8, 0xF8, 0xF2),
     accent: Color32::from_rgb(0xF2, 0x55, 0x2C),
     on_accent: Color32::from_rgb(0x14, 0x0B, 0x07),
+    accent_ink: Color32::from_rgb(0xB8, 0x34, 0x12),
     warning: Color32::from_rgb(0x94, 0x62, 0x00),
     border: Color32::from_rgb(0x0D, 0x15, 0x20),
     outline: Color32::from_rgb(0x9C, 0xA8, 0x9E),
@@ -69,6 +72,7 @@ pub const DARK: Palette = Palette {
     on_primary: Color32::from_rgb(0x08, 0x11, 0x27),
     accent: Color32::from_rgb(0xFF, 0x84, 0x5E),
     on_accent: Color32::from_rgb(0x1A, 0x0B, 0x05),
+    accent_ink: Color32::from_rgb(0xFF, 0x84, 0x5E),
     warning: Color32::from_rgb(0xF0, 0xC3, 0x6A),
     border: Color32::from_rgb(0x83, 0x93, 0xA6),
     outline: Color32::from_rgb(0x2C, 0x3C, 0x54),
@@ -121,16 +125,8 @@ pub fn body(text: impl Into<String>) -> RichText {
     RichText::new(text).family(body_family()).size(14.0)
 }
 
-pub fn italic(text: impl Into<String>) -> RichText {
-    RichText::new(text).family(italic_family()).size(14.0)
-}
-
 pub fn mono(text: impl Into<String>) -> RichText {
-    RichText::new(text).family(mono_family()).size(10.5)
-}
-
-pub fn stamp(text: impl Into<String>) -> RichText {
-    mono(text.into().to_uppercase()).size(9.0)
+    RichText::new(text).family(mono_family()).size(12.0)
 }
 
 /// Installs the three families once per context.
@@ -246,8 +242,13 @@ fn apply_style(context: &egui::Context, theme: egui::Theme, dark: bool) {
     visuals.widgets.open.bg_fill = palette.surface_high;
     visuals.widgets.open.weak_bg_fill = palette.surface_high;
     visuals.widgets.open.bg_stroke = Stroke::new(1.0, palette.border);
+    visuals.widgets.noninteractive.corner_radius = 0.into();
+    visuals.widgets.inactive.corner_radius = 0.into();
+    visuals.widgets.hovered.corner_radius = 0.into();
+    visuals.widgets.active.corner_radius = 0.into();
+    visuals.widgets.open.corner_radius = 0.into();
     style.visuals = visuals;
-    style.spacing.item_spacing = Vec2::new(10.0, 8.0);
+    style.spacing.item_spacing = Vec2::new(8.0, 8.0);
     style.spacing.button_padding = Vec2::new(12.0, 6.0);
     style.spacing.interact_size = Vec2::new(40.0, 34.0);
     style.spacing.slider_width = 160.0;
@@ -260,11 +261,11 @@ fn apply_style(context: &egui::Context, theme: egui::Theme, dark: bool) {
     );
     style.text_styles.insert(
         egui::TextStyle::Button,
-        egui::FontId::new(10.5, mono_family()),
+        egui::FontId::new(12.0, mono_family()),
     );
     style.text_styles.insert(
         egui::TextStyle::Small,
-        egui::FontId::new(11.0, body_family()),
+        egui::FontId::new(12.0, body_family()),
     );
     style.text_styles.insert(
         egui::TextStyle::Heading,
@@ -272,15 +273,18 @@ fn apply_style(context: &egui::Context, theme: egui::Theme, dark: bool) {
     );
     style.text_styles.insert(
         egui::TextStyle::Monospace,
-        egui::FontId::new(11.0, mono_family()),
+        egui::FontId::new(12.0, mono_family()),
     );
     context.set_style_of(theme, style);
 }
 
+/// Inner padding used by every paper panel. Keep panel width maths in sync.
+pub const PANEL_PAD: f32 = 12.0;
+
 pub fn page_frame(p: &Palette) -> egui::Frame {
     egui::Frame::new()
         .fill(p.paper)
-        .inner_margin(egui::Margin::symmetric(22, 16))
+        .inner_margin(egui::Margin::symmetric(24, 12))
 }
 
 /// A crisp paper panel with an ink rule and square corners.
@@ -290,7 +294,7 @@ pub fn panel_frame(ui: &egui::Ui) -> egui::Frame {
         .fill(p.surface)
         .stroke(Stroke::new(1.5, p.border))
         .corner_radius(0)
-        .inner_margin(egui::Margin::same(14))
+        .inner_margin(egui::Margin::same(PANEL_PAD as i8))
 }
 
 /// A quieter inset surface for strips and secondary zones.
@@ -300,7 +304,7 @@ pub fn inset_frame(ui: &egui::Ui) -> egui::Frame {
         .fill(p.surface_low)
         .stroke(Stroke::new(1.0, p.outline))
         .corner_radius(0)
-        .inner_margin(egui::Margin::same(12))
+        .inner_margin(egui::Margin::symmetric(12, 8))
 }
 
 pub fn card_frame(ui: &egui::Ui) -> egui::Frame {
@@ -317,9 +321,9 @@ pub fn window_frame(p: &Palette) -> egui::Frame {
         .fill(p.surface)
         .stroke(Stroke::new(1.5, p.border))
         .corner_radius(0)
-        .inner_margin(egui::Margin::same(14))
+        .inner_margin(egui::Margin::same(PANEL_PAD as i8))
         .shadow(egui::epaint::Shadow {
-            offset: [5, 5],
+            offset: [4, 4],
             blur: 0,
             spread: 0,
             color: p.shadow,
@@ -383,12 +387,12 @@ impl egui::Widget for PressButton {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
         let p = self.p;
         let enabled = ui.is_enabled();
-        let label = self.text.to_uppercase();
-        let font = egui::FontId::new(10.5, mono_family());
+        let label = self.text;
+        let font = egui::FontId::new(12.0, mono_family());
         let measure = ui
             .painter()
             .layout_no_wrap(label.clone(), font.clone(), p.ink);
-        let padding = Vec2::new(13.0, 7.0);
+        let padding = Vec2::new(12.0, 7.0);
         let face_size = Vec2::new(
             measure.size().x + padding.x * 2.0,
             self.min_height.max(measure.size().y + padding.y * 2.0),
@@ -467,7 +471,7 @@ impl egui::Widget for PressButton {
             painter.rect_stroke(
                 face.expand(2.0),
                 0.0,
-                Stroke::new(1.5, p.accent),
+                Stroke::new(1.5, p.accent_ink),
                 egui::StrokeKind::Outside,
             );
         }
@@ -509,7 +513,7 @@ pub fn ghost_button(p: &Palette, text: impl Into<String>) -> impl egui::Widget {
         p: *p,
         text: text.into(),
         kind: ButtonKind::Ghost,
-        min_height: 30.0,
+        min_height: 32.0,
     }
 }
 
@@ -518,7 +522,7 @@ pub fn quiet_button(p: &Palette, text: impl Into<String>) -> impl egui::Widget {
         p: *p,
         text: text.into(),
         kind: ButtonKind::Quiet,
-        min_height: 26.0,
+        min_height: 28.0,
     }
 }
 
@@ -534,13 +538,13 @@ impl egui::Widget for NavTab {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
         let p = self.p;
         let enabled = ui.is_enabled();
-        let label = self.text.to_uppercase();
+        let label = self.text;
         let family = if self.display_face {
             heading_family()
         } else {
             mono_family()
         };
-        let font = egui::FontId::new(if self.display_face { 16.0 } else { 10.5 }, family);
+        let font = egui::FontId::new(if self.display_face { 16.0 } else { 12.0 }, family);
         let measure = ui
             .painter()
             .layout_no_wrap(label.clone(), font.clone(), p.ink);
@@ -590,7 +594,7 @@ impl egui::Widget for NavTab {
             painter.rect_stroke(
                 rect.expand(2.0),
                 0.0,
-                Stroke::new(1.5, p.accent),
+                Stroke::new(1.5, p.accent_ink),
                 egui::StrokeKind::Outside,
             );
         }

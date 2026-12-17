@@ -78,6 +78,40 @@ fn on_color(color: Color32) -> Color32 {
     }
 }
 
+fn relative_luminance(color: Color32) -> f32 {
+    let channel = |value: u8| {
+        let v = f32::from(value) / 255.0;
+        if v <= 0.039_28 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * channel(color.r()) + 0.7152 * channel(color.g()) + 0.0722 * channel(color.b())
+}
+
+fn contrast(a: Color32, b: Color32) -> f32 {
+    let (high, low) = {
+        let la = relative_luminance(a);
+        let lb = relative_luminance(b);
+        if la > lb {
+            (la, lb)
+        } else {
+            (lb, la)
+        }
+    };
+    (high + 0.05) / (low + 0.05)
+}
+
+/// Pick the offset print-block colour that stays visible on this jacket.
+fn offset_for(style: CoverStyle, p: &theme::Palette) -> Color32 {
+    if contrast(style.bg, p.primary) >= contrast(style.bg, p.accent) {
+        p.primary
+    } else {
+        p.accent
+    }
+}
+
 fn truncate(text: &str, max_chars: usize) -> String {
     let mut chars = text.chars();
     let collected: String = chars.by_ref().take(max_chars).collect();
@@ -196,7 +230,7 @@ fn paint_cover(
         catalog_galley,
         style.fg,
     );
-    let press_galley = p.layout_no_wrap("AUREA".to_owned(), mono_font.clone(), style.fg);
+    let press_galley = p.layout_no_wrap("áurea".to_owned(), mono_font.clone(), style.fg);
     p.galley(inner.left_top(), press_galley, style.fg);
     let rule_y = inner.top() + mono_size + 5.0;
     p.hline(
@@ -263,14 +297,17 @@ pub fn book_cover(
     let (rect, response) = ui.allocate_exact_size(size + Vec2::splat(extra), Sense::click());
     let face = Rect::from_min_size(rect.min, size);
     let p = theme::current(ui);
-    paint_cover(
-        ui.painter(),
-        face,
-        book,
-        index,
-        selected,
-        selected.then_some(p.accent),
-    );
+    let style = style_for(seed_for(book));
+    let offset = selected.then(|| offset_for(style, p));
+    paint_cover(ui.painter(), face, book, index, selected, offset);
+    if !selected && response.hovered() {
+        ui.painter().rect_stroke(
+            face.expand(1.5),
+            0.0,
+            egui::Stroke::new(1.5, offset_for(style, p)),
+            egui::StrokeKind::Outside,
+        );
+    }
     let title = book.title.clone();
     response.widget_info(|| {
         egui::WidgetInfo::selected(
@@ -289,6 +326,7 @@ pub fn book_jacket(ui: &mut egui::Ui, book: &Book, index: usize, size: Vec2) -> 
     let (rect, response) = ui.allocate_exact_size(size + Vec2::splat(extra), Sense::hover());
     let face = Rect::from_min_size(rect.min, size);
     let p = theme::current(ui);
-    paint_cover(ui.painter(), face, book, index, true, Some(p.primary));
+    let offset = Some(offset_for(style_for(seed_for(book)), p));
+    paint_cover(ui.painter(), face, book, index, true, offset);
     response
 }

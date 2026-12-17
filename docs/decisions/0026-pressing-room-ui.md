@@ -76,3 +76,25 @@ proofing editor, and spends novelty on:
   colors verbatim, only the bundled OFL fonts.
 - `egui_kittest` image snapshots (issue #37) pin the redesigned screens and
   replace the stale demo screenshots.
+
+## Follow-up — unslop pass (2026-12-17)
+
+A light pass with the `unslop` and `unslop-anything` skills kept the
+Pressing Room identity and tightened the craft rules:
+
+- **Type floor and case**: no UI text below 12 px; sentence case for buttons,
+  tabs, labels, status strings and headings. Uppercase is reserved for real
+  codes (`EPUB`, `PDF`, `M4B`, `MP3`) and jacket catalog numbers. The
+  wordmark is `áurea studio` as type, without a badge chip.
+- **Signal ink**: in the light palette, accent-coloured text uses `#B83412`
+  (at least 4.5:1 on paper and panel surfaces) while bright vermilion stays
+  on fills, rules and selected jacket offsets. Focus rings use the same ink.
+- **One data colour**: the waveform and empty-library jacket draw one series
+  in one colour. Semantic dots stay only where text states the status.
+- **Copy and states**: the empty state reads "Press your first audiobook";
+  "Restore chapter" is enabled only when the selected chapter has source
+  edits; duplicate shelf counts and the decorative footer phrase are gone
+  (the app version replaces it).
+- **Shape**: built-in egui controls (inputs, combos, sliders) share the square
+  corners of the press widgets; selected jackets get a contrasting offset
+  block on every jacket style, and hover gets a quiet outline.
