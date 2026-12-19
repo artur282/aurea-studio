@@ -14,3 +14,11 @@ pub fn pick_book() -> Option<PathBuf> {
 pub fn pick_folder(title: &str) -> Option<PathBuf> {
     rfd::FileDialog::new().set_title(title).pick_folder()
 }
+
+/// Opens the native file picker filtered to audio files.
+pub fn pick_audio(title: &str) -> Option<PathBuf> {
+    rfd::FileDialog::new()
+        .set_title(title)
+        .add_filter("Audio", &["ogg", "opus", "mp3", "wav", "flac", "m4a"])
+        .pick_file()
+}

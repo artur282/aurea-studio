@@ -125,7 +125,6 @@ struct StudioApp {
     settings: Settings,
     applied_theme: Theme,
     applied_dark: Option<bool>,
-    applied_scale: f32,
     icon_sent: bool,
 }
 
@@ -197,7 +196,6 @@ impl StudioApp {
             settings,
             applied_theme: Theme::System,
             applied_dark: None,
-            applied_scale: 1.0,
             icon_sent: false,
             catalog: None,
             catalog_task: None,
@@ -1500,220 +1498,171 @@ impl StudioApp {
         });
         ui.add_space(8.0);
 
-        let right_width = 250.0;
-        let content_width = ui.available_width();
-        let left_width = (content_width - right_width - 14.0).max(320.0);
         let content_height = ui.available_height().max(220.0);
-        ui.horizontal_top(|ui| {
-            ui.allocate_ui_with_layout(
-                egui::vec2(left_width, content_height),
-                egui::Layout::top_down(egui::Align::LEFT),
-                |ui| {
-                    egui::ScrollArea::vertical()
-                        .auto_shrink([false, false])
-                        .max_width(left_width)
-                        .id_salt("settings-form")
-                        .show(ui, |ui| {
-                            let form_width = (left_width - pad * 2.0 - 12.0).max(240.0);
-                            theme::panel_frame(ui).show(ui, |ui| {
-                                ui.set_min_width(form_width);
-                                ui.set_max_width(form_width);
-                                ui.label(theme::display("Folders", 19.0).color(p.ink));
-                                theme::hairline(ui);
-                                let output_label = ui
-                                    .label(theme::mono("Output folder").color(p.muted).size(12.0));
-                                ui.add(
-                                    egui::TextEdit::singleline(&mut self.output_path)
-                                        .font(egui::TextStyle::Monospace)
-                                        .hint_text("/path/to/output")
-                                        .desired_width(form_width),
-                                )
-                                .labelled_by(output_label.id);
-                                ui.add_space(4.0);
-                                let export_label = ui
-                                    .label(theme::mono("Export folder").color(p.muted).size(12.0));
-                                ui.add(
-                                    egui::TextEdit::singleline(&mut self.export_path)
-                                        .font(egui::TextStyle::Monospace)
-                                        .hint_text("/media/usb or /path/to/export")
-                                        .desired_width(form_width),
-                                )
-                                .labelled_by(export_label.id);
-                                ui.add_space(4.0);
-                                ui.horizontal(|ui| {
-                                    ui.label(theme::mono("Data root").color(p.muted).size(12.0));
-                                    ui.add(
-                                        egui::Label::new(
-                                            theme::mono(root.display().to_string())
-                                                .color(p.muted)
-                                                .size(12.0),
-                                        )
-                                        .truncate(),
-                                    )
-                                    .on_hover_text(
-                                        "Change it with --data-dir or AUREA_STUDIO_HOME",
-                                    );
-                                });
-                            });
-                            ui.add_space(10.0);
-
-                            theme::panel_frame(ui).show(ui, |ui| {
-                                ui.set_min_width(form_width);
-                                ui.set_max_width(form_width);
-                                ui.label(theme::display("Defaults", 19.0).color(p.ink));
-                                theme::hairline(ui);
-                                ui.horizontal(|ui| {
-                                    let label =
-                                        ui.label(theme::mono("Voice").color(p.muted).size(12.0));
-                                    if installed.is_empty() {
-                                        ui.label(
-                                            theme::body(
-                                                "Install a Piper voice in the Casting tab first.",
-                                            )
-                                            .color(p.muted),
-                                        );
-                                    } else {
-                                        if self.voice_index >= installed.len() {
-                                            self.voice_index = 0;
-                                        }
-                                        let combo = egui::ComboBox::from_id_salt("settings-voice")
-                                            .selected_text(theme::mono(
-                                                &installed[self.voice_index].id,
-                                            ))
-                                            .width(230.0)
-                                            .show_ui(ui, |ui| {
-                                                for (index, voice) in installed.iter().enumerate() {
-                                                    ui.selectable_value(
-                                                        &mut self.voice_index,
-                                                        index,
-                                                        &voice.id,
-                                                    );
-                                                }
-                                            });
-                                        combo.response.labelled_by(label.id);
-                                    }
-                                });
-                                ui.add(
-                                    egui::Slider::new(&mut self.speed, 0.5..=2.0)
-                                        .text("Speed")
-                                        .max_decimals(2)
-                                        .trailing_fill(true),
-                                );
-                                ui.checkbox(
-                                    &mut self.settings.keep_temp,
-                                    "Keep per-chapter cache after each conversion",
-                                )
-                                .on_hover_text(
-                                    "Reuse unchanged chapters when editing and re-rendering",
-                                );
-                                let background_label = ui.label(
-                                    theme::mono("Background audio").color(p.muted).size(12.0),
-                                );
-                                ui.add(
-                                    egui::TextEdit::singleline(&mut self.background_path)
-                                        .font(egui::TextStyle::Monospace)
-                                        .hint_text("/path/to/ambient.ogg (optional)")
-                                        .desired_width(form_width),
-                                )
-                                .labelled_by(background_label.id);
-                                ui.add(
-                                    egui::Slider::new(
-                                        &mut self.settings.background_volume,
-                                        0.0..=1.0,
-                                    )
-                                    .text("Volume")
-                                    .max_decimals(2)
-                                    .trailing_fill(true),
-                                );
-                            });
-                            ui.add_space(10.0);
-
-                            theme::panel_frame(ui).show(ui, |ui| {
-                                ui.set_min_width(form_width);
-                                ui.set_max_width(form_width);
-                                ui.label(theme::display("Appearance", 19.0).color(p.ink));
-                                theme::hairline(ui);
-                                ui.horizontal(|ui| {
-                                    ui.label(theme::mono("Theme").color(p.muted).size(12.0));
-                                    self.theme_choice(ui, p, Theme::System, "System");
-                                    self.theme_choice(ui, p, Theme::Light, "Light");
-                                    self.theme_choice(ui, p, Theme::Dark, "Dark");
-                                });
-                                ui.add(
-                                    egui::Slider::new(&mut self.settings.font_scale, 0.8..=1.5)
-                                        .text("UI scale")
-                                        .max_decimals(2)
-                                        .trailing_fill(true),
-                                );
-                                ui.label(
-                                    theme::body(
-                                        "Preview updates immediately; Save settings persists it.",
-                                    )
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .id_salt("settings-form")
+            .max_height(content_height)
+            .show(ui, |ui| {
+                let form_width = (ui.available_width() - pad * 2.0 - 12.0).max(240.0);
+                theme::panel_frame(ui).show(ui, |ui| {
+                    ui.set_min_width(form_width);
+                    ui.set_max_width(form_width);
+                    ui.label(theme::display("Folders", 19.0).color(p.ink));
+                    theme::hairline(ui);
+                    let output_label =
+                        ui.label(theme::mono("Output folder").color(p.muted).size(12.0));
+                    ui.horizontal(|ui| {
+                        let width = (ui.available_width() - 92.0).max(140.0);
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.output_path)
+                                .font(egui::TextStyle::Monospace)
+                                .hint_text("/path/to/output")
+                                .desired_width(width),
+                        )
+                        .labelled_by(output_label.id);
+                        if ui
+                            .add(theme::ghost_button(p, "Browse"))
+                            .on_hover_text("Choose the output folder")
+                            .clicked()
+                        {
+                            if let Some(folder) = dialogs::pick_folder("Choose the output folder") {
+                                self.output_path = folder.display().to_string();
+                            }
+                        }
+                    });
+                    ui.add_space(4.0);
+                    let export_label =
+                        ui.label(theme::mono("Export folder").color(p.muted).size(12.0));
+                    ui.horizontal(|ui| {
+                        let width = (ui.available_width() - 92.0).max(140.0);
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.export_path)
+                                .font(egui::TextStyle::Monospace)
+                                .hint_text("/media/usb or /path/to/export")
+                                .desired_width(width),
+                        )
+                        .labelled_by(export_label.id);
+                        if ui
+                            .add(theme::ghost_button(p, "Browse"))
+                            .on_hover_text("Choose the export folder")
+                            .clicked()
+                        {
+                            if let Some(folder) = dialogs::pick_folder("Choose the export folder") {
+                                self.export_path = folder.display().to_string();
+                            }
+                        }
+                    });
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.label(theme::mono("Data root").color(p.muted).size(12.0));
+                        ui.add(
+                            egui::Label::new(
+                                theme::mono(root.display().to_string())
                                     .color(p.muted)
-                                    .size(13.0),
-                                );
-                            });
-                        });
-                },
-            );
-            ui.add_space(14.0);
-            ui.allocate_ui_with_layout(
-                egui::vec2(right_width, content_height),
-                egui::Layout::top_down(egui::Align::LEFT),
-                |ui| {
-                    egui::ScrollArea::vertical()
-                        .auto_shrink([false, false])
-                        .id_salt("settings-specimen")
-                        .show(ui, |ui| {
-                            theme::panel_frame(ui).show(ui, |ui| {
-                                ui.set_min_width(right_width - pad * 2.0);
-                                ui.set_max_width(right_width - pad * 2.0);
-                                ui.label(theme::mono("Type specimen").color(p.muted).size(12.0));
-                                theme::hairline(ui);
-                                ui.label(theme::display("áurea", 42.0).color(p.ink));
-                                ui.label(theme::display("studio", 26.0).color(p.primary));
-                                ui.add_space(6.0);
-                                ui.label(
-                                    theme::body("A local press for books that speak")
-                                        .color(p.ink)
-                                        .size(14.0),
-                                );
-                                ui.add_space(8.0);
-                                ui.label(
-                                    theme::mono("Bricolage Grotesque · Literata\nJetBrains Mono")
-                                        .color(p.muted)
-                                        .size(11.5),
-                                );
-                                theme::hairline(ui);
-                                ui.horizontal(|ui| {
-                                    let swatches = [
-                                        ("Paper", p.paper),
-                                        ("Ink", p.ink),
-                                        ("Blue", p.primary),
-                                        ("Signal", p.accent),
-                                    ];
-                                    for (name, color) in swatches {
-                                        ui.vertical(|ui| {
-                                            let (rect, _) = ui.allocate_exact_size(
-                                                egui::vec2(38.0, 24.0),
-                                                egui::Sense::hover(),
-                                            );
-                                            ui.painter().rect_filled(rect, 0.0, color);
-                                            ui.painter().rect_stroke(
-                                                rect,
-                                                0.0,
-                                                egui::Stroke::new(1.0, p.border),
-                                                egui::StrokeKind::Inside,
-                                            );
-                                            ui.label(theme::mono(name).color(p.muted).size(11.0));
-                                        });
+                                    .size(12.0),
+                            )
+                            .truncate(),
+                        )
+                        .on_hover_text("Change it with --data-dir or AUREA_STUDIO_HOME");
+                    });
+                });
+                ui.add_space(10.0);
+
+                theme::panel_frame(ui).show(ui, |ui| {
+                    ui.set_min_width(form_width);
+                    ui.set_max_width(form_width);
+                    ui.label(theme::display("Defaults", 19.0).color(p.ink));
+                    theme::hairline(ui);
+                    ui.horizontal(|ui| {
+                        let label = ui.label(theme::mono("Voice").color(p.muted).size(12.0));
+                        if installed.is_empty() {
+                            ui.label(
+                                theme::body("Install a Piper voice in the Casting tab first.")
+                                    .color(p.muted),
+                            );
+                        } else {
+                            if self.voice_index >= installed.len() {
+                                self.voice_index = 0;
+                            }
+                            let combo = egui::ComboBox::from_id_salt("settings-voice")
+                                .selected_text(theme::mono(&installed[self.voice_index].id))
+                                .width(230.0)
+                                .show_ui(ui, |ui| {
+                                    for (index, voice) in installed.iter().enumerate() {
+                                        ui.selectable_value(
+                                            &mut self.voice_index,
+                                            index,
+                                            &voice.id,
+                                        );
                                     }
                                 });
-                            });
-                        });
-                },
-            );
-        });
+                            combo.response.labelled_by(label.id);
+                        }
+                    });
+                    ui.add(
+                        egui::Slider::new(&mut self.speed, 0.5..=2.0)
+                            .text("Speed")
+                            .max_decimals(2)
+                            .trailing_fill(true),
+                    );
+                    ui.checkbox(
+                        &mut self.settings.keep_temp,
+                        "Keep per-chapter cache after each conversion",
+                    )
+                    .on_hover_text("Reuse unchanged chapters when editing and re-rendering");
+                    let background_label =
+                        ui.label(theme::mono("Background audio").color(p.muted).size(12.0));
+                    ui.horizontal(|ui| {
+                        let width = (ui.available_width() - 92.0).max(140.0);
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.background_path)
+                                .font(egui::TextStyle::Monospace)
+                                .hint_text("/path/to/ambient.ogg (optional)")
+                                .desired_width(width),
+                        )
+                        .labelled_by(background_label.id);
+                        if ui
+                            .add(theme::ghost_button(p, "Browse"))
+                            .on_hover_text("Choose the background audio file")
+                            .clicked()
+                        {
+                            if let Some(file) =
+                                dialogs::pick_audio("Choose the background audio file")
+                            {
+                                self.background_path = file.display().to_string();
+                            }
+                        }
+                    });
+                    ui.add(
+                        egui::Slider::new(&mut self.settings.background_volume, 0.0..=1.0)
+                            .text("Volume")
+                            .max_decimals(2)
+                            .trailing_fill(true),
+                    );
+                });
+                ui.add_space(10.0);
+
+                theme::panel_frame(ui).show(ui, |ui| {
+                    ui.set_min_width(form_width);
+                    ui.set_max_width(form_width);
+                    ui.label(theme::display("Appearance", 19.0).color(p.ink));
+                    theme::hairline(ui);
+                    ui.horizontal(|ui| {
+                        ui.label(theme::mono("Theme").color(p.muted).size(12.0));
+                        self.theme_choice(ui, p, Theme::System, "System");
+                        self.theme_choice(ui, p, Theme::Light, "Light");
+                        self.theme_choice(ui, p, Theme::Dark, "Dark");
+                    });
+                    ui.label(
+                        theme::body(
+                            "Theme changes preview immediately; Save settings persists it.",
+                        )
+                        .color(p.muted)
+                        .size(13.0),
+                    );
+                });
+            });
     }
 
     fn apply_appearance(&mut self, context: &egui::Context) {
@@ -1726,10 +1675,6 @@ impl StudioApp {
             theme::apply(context, dark);
             self.applied_theme = self.settings.theme;
             self.applied_dark = Some(dark);
-        }
-        if (self.applied_scale - self.settings.font_scale).abs() > 0.001 {
-            context.set_zoom_factor(self.settings.font_scale);
-            self.applied_scale = self.settings.font_scale;
         }
     }
 

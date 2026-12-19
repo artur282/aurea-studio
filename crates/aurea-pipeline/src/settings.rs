@@ -49,8 +49,6 @@ pub struct Settings {
     /// Background gain relative to speech, 0.0..=1.0.
     pub background_volume: f32,
     pub theme: Theme,
-    /// Global UI zoom, 1.0 is the default size.
-    pub font_scale: f32,
 }
 
 impl Default for Settings {
@@ -64,7 +62,6 @@ impl Default for Settings {
             background_audio: None,
             background_volume: crate::DEFAULT_BACKGROUND_VOLUME,
             theme: Theme::System,
-            font_scale: 1.0,
         }
     }
 }
@@ -89,7 +86,6 @@ impl Settings {
 
     pub fn normalize(&mut self) {
         self.default_speed = self.default_speed.clamp(0.5, 2.0);
-        self.font_scale = self.font_scale.clamp(0.8, 1.5);
         if !self.background_volume.is_finite() {
             self.background_volume = crate::DEFAULT_BACKGROUND_VOLUME;
         }
@@ -155,7 +151,6 @@ mod tests {
             background_audio: Some(PathBuf::from("/tmp/rain.ogg")),
             background_volume: 0.2,
             theme: Theme::Dark,
-            font_scale: 1.1,
         };
         settings.save(&mut store).unwrap();
         let loaded = Settings::load(&store).unwrap();
@@ -167,16 +162,31 @@ mod tests {
         let mut store = Store::open_in_memory().unwrap();
         let mut settings = Settings {
             default_speed: 9.0,
-            font_scale: 0.1,
             output_dir: Some(PathBuf::new()),
             export_dir: Some(PathBuf::new()),
             ..Settings::default()
         };
         settings.save(&mut store).unwrap();
         assert_eq!(settings.default_speed, 2.0);
-        assert_eq!(settings.font_scale, 0.8);
         assert_eq!(settings.output_dir, None);
         assert_eq!(settings.export_dir, None);
+    }
+
+    #[test]
+    fn drops_legacy_font_scale_from_stored_settings() {
+        let mut store = Store::open_in_memory().unwrap();
+        store
+            .set_setting(
+                SETTINGS_KEY,
+                r#"{"font_scale":1.3,"default_speed":1.1,"theme":"dark"}"#,
+            )
+            .unwrap();
+        let mut loaded = Settings::load(&store).unwrap();
+        assert_eq!(loaded.default_speed, 1.1);
+        assert_eq!(loaded.theme, Theme::Dark);
+        loaded.save(&mut store).unwrap();
+        let saved = store.get_setting(SETTINGS_KEY).unwrap().unwrap();
+        assert!(!saved.contains("font_scale"));
     }
 
     #[test]
