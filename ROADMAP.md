@@ -1,6 +1,6 @@
 # Aurea Studio roadmap
 
-**Status: M1–M8 complete on Linux, macOS and Windows (v1.13.0).** EPUB and text-PDF import, the SQLite library, app-managed Piper and voice downloads, the Piper/FFmpeg pipeline, sentence marks, resumable conversion, an egui/eframe desktop workshop with settings and export, an MCP stdio server, OS-keyring provider keys and Debian/AppImage/tarball packaging are implemented and covered by tests.
+**Status: M1–M8 complete on Linux, macOS and Windows (v1.13.1).** EPUB and text-PDF import, the SQLite library, app-managed Piper and voice downloads, the Piper/FFmpeg pipeline, sentence marks, resumable conversion, an egui/eframe desktop workshop with settings and export, an MCP stdio server, OS-keyring provider keys and Debian/AppImage/tarball packaging are implemented and covered by tests.
 
 ## Now
 
@@ -41,6 +41,7 @@
 - [x] Post-v1: automated visual regression snapshots for the egui desktop shell, with accessibility checks and CI software-Vulkan support (issue #37).
 - [x] Post-v1: document unsigned macOS as final; Developer ID/notarization is not planned (issue #39).
 - [x] Post-v1: UI pass with native file/folder pickers and folder scan, real book covers, voice catalog preview and language filters, settings cleanup with folder pickers and verified self-update from GitHub releases (issue #41; ADR 0027).
+- [x] Post-v1: remove the bottom status footer; conversion progress/cancel/done live in the Press run panel and status messages use the header (issue #42; ADR 0028).
 
 ## Next
 
