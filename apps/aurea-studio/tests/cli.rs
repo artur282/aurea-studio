@@ -163,6 +163,46 @@ fn json_of(text: &str) -> serde_json::Value {
 }
 
 #[test]
+fn removes_an_installed_voice_from_the_cli() {
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = directory.path().join("data");
+    let bin = fake_tools(directory.path());
+    let voice = make_voice(directory.path());
+
+    let installed = cli(
+        &data_dir,
+        &bin,
+        &["voices", "install", voice.to_str().unwrap(), "--json"],
+    );
+    assert_eq!(installed.code, 0, "stderr: {}", installed.stderr);
+
+    let removed = cli(
+        &data_dir,
+        &bin,
+        &["voices", "remove", "es_ES-sharvard-medium", "--json"],
+    );
+    assert_eq!(removed.code, 0, "stderr: {}", removed.stderr);
+    assert_eq!(json_of(&removed.stdout)["status"], "removed");
+
+    let listed = cli(&data_dir, &bin, &["voices", "list", "--json"]);
+    assert_eq!(listed.code, 0, "stderr: {}", listed.stderr);
+    assert_eq!(json_of(&listed.stdout).as_array().unwrap().len(), 0);
+    assert!(!data_dir.join("voices/es_ES-sharvard-medium").exists());
+
+    let missing = cli(
+        &data_dir,
+        &bin,
+        &["voices", "remove", "es_ES-sharvard-medium"],
+    );
+    assert_ne!(missing.code, 0);
+    assert!(
+        missing.stderr.contains("not found"),
+        "stderr: {}",
+        missing.stderr
+    );
+}
+
+#[test]
 fn edits_reuse_unchanged_chapters_when_reconverting() {
     let directory = tempfile::tempdir().unwrap();
     let data_dir = directory.path().join("data");

@@ -73,6 +73,9 @@ enum Action {
     Import(PathBuf),
     ImportFolder(PathBuf),
     InstallVoice(PathBuf),
+    AskRemoveVoice(String),
+    CancelRemoveVoice,
+    RemoveVoice(String),
     Convert {
         book_id: String,
         voice: Option<String>,
@@ -110,6 +113,7 @@ struct StudioApp {
     tab: Tab,
     selected: usize,
     voice_path: String,
+    pending_voice_remove: Option<String>,
     voice_index: usize,
     speed: f32,
     convert: Option<ConvertHandle>,
@@ -189,6 +193,7 @@ impl StudioApp {
             tab: Tab::Library,
             selected: 0,
             voice_path: String::new(),
+            pending_voice_remove: None,
             voice_index,
             speed,
             convert: None,
@@ -308,6 +313,30 @@ impl StudioApp {
                     }
                     Err(error) => self.model.status = error.to_string(),
                 }
+            }
+            Action::AskRemoveVoice(id) => {
+                self.pending_voice_remove = Some(id);
+            }
+            Action::CancelRemoveVoice => {
+                self.pending_voice_remove = None;
+            }
+            Action::RemoveVoice(id) => {
+                match self.model.remove_voice(&id) {
+                    Ok(()) => {
+                        self.model.status = tf!(lang, "Removed voice {}", id);
+                        if self.settings.default_voice.as_deref() == Some(id.as_str()) {
+                            self.settings.default_voice = None;
+                            if let Ok(mut store) = self.model.workspace.open_store_writable() {
+                                let _ = self.settings.save(&mut store);
+                            }
+                        }
+                        if self.voice_index >= self.model.voices.len() {
+                            self.voice_index = 0;
+                        }
+                    }
+                    Err(error) => self.model.status = error.to_string(),
+                }
+                self.pending_voice_remove = None;
             }
             Action::Convert {
                 book_id,
@@ -1285,6 +1314,11 @@ impl StudioApp {
         let piper = aurea_voices::resolve_piper(&self.model.workspace.bin_dir());
         let task = self.catalog_task.as_ref().map(|handle| handle.snapshot());
         let idle = task.as_ref().is_none_or(|task| !task.running);
+        let converting = self
+            .convert
+            .as_ref()
+            .is_some_and(|handle| handle.snapshot().running);
+        let can_remove = idle && !converting;
 
         let meta = tf!(
             lang,
@@ -1367,23 +1401,90 @@ impl StudioApp {
                                     );
                                 }
                                 for voice in &installed {
+                                    let pending = self.pending_voice_remove.as_deref()
+                                        == Some(voice.id.as_str());
                                     ui.vertical(|ui| {
-                                        ui.label(
-                                            theme::mono(voice.id.clone())
-                                                .color(p.ink)
+                                        ui.horizontal(|ui| {
+                                            ui.vertical(|ui| {
+                                                ui.label(
+                                                    theme::mono(voice.id.clone())
+                                                        .color(p.ink)
+                                                        .size(12.0),
+                                                );
+                                                ui.label(
+                                                    theme::mono(format!(
+                                                        "{} · {} · {} Hz",
+                                                        voice.language,
+                                                        voice.quality,
+                                                        voice.sample_rate
+                                                    ))
+                                                    .color(p.muted)
+                                                    .size(12.0),
+                                                );
+                                            });
+                                            ui.with_layout(
+                                                egui::Layout::right_to_left(egui::Align::Center),
+                                                |ui| {
+                                                    if pending {
+                                                        if ui
+                                                            .add_enabled(
+                                                                can_remove,
+                                                                theme::accent_button(
+                                                                    p,
+                                                                    t!(lang, "Remove"),
+                                                                ),
+                                                            )
+                                                            .clicked()
+                                                        {
+                                                            action = Some(Action::RemoveVoice(
+                                                                voice.id.clone(),
+                                                            ));
+                                                        }
+                                                        if ui
+                                                            .add(theme::ghost_button(
+                                                                p,
+                                                                t!(lang, "Cancel"),
+                                                            ))
+                                                            .clicked()
+                                                        {
+                                                            action =
+                                                                Some(Action::CancelRemoveVoice);
+                                                        }
+                                                    } else if ui
+                                                        .add_enabled(
+                                                            can_remove,
+                                                            theme::ghost_button(
+                                                                p,
+                                                                t!(lang, "Remove"),
+                                                            ),
+                                                        )
+                                                        .on_hover_text(if converting {
+                                                            t!(lang, "Conversion running")
+                                                        } else {
+                                                            t!(lang, "Remove")
+                                                        })
+                                                        .clicked()
+                                                    {
+                                                        action = Some(Action::AskRemoveVoice(
+                                                            voice.id.clone(),
+                                                        ));
+                                                    }
+                                                },
+                                            );
+                                        });
+                                        if pending {
+                                            ui.label(
+                                                theme::body(tf!(
+                                                    lang,
+                                                    "Remove voice {} from this machine?",
+                                                    voice.id
+                                                ))
+                                                .color(p.accent_ink)
                                                 .size(12.0),
-                                        );
-                                        ui.label(
-                                            theme::mono(format!(
-                                                "{} · {} · {} Hz",
-                                                voice.language,
-                                                voice.quality,
-                                                voice.sample_rate
-                                            ))
-                                            .color(p.muted)
-                                            .size(12.0),
-                                        );
+                                            );
+                                        }
                                     });
+                                    ui.add_space(4.0);
                                 }
                             });
                         theme::hairline(ui);
@@ -1510,6 +1611,8 @@ impl StudioApp {
                             .max_height((content_height - pad * 2.0 - 160.0).max(64.0))
                             .show(ui, |ui| {
                                 for entry in results.iter().take(80) {
+                                    let already_installed =
+                                        installed.iter().any(|voice| voice.id == entry.key);
                                     ui.horizontal(|ui| {
                                         ui.vertical(|ui| {
                                             ui.label(
@@ -1534,7 +1637,13 @@ impl StudioApp {
                                         ui.with_layout(
                                             egui::Layout::right_to_left(egui::Align::Center),
                                             |ui| {
-                                                if ui
+                                                if already_installed {
+                                                    ui.label(
+                                                        theme::mono(t!(lang, "Installed"))
+                                                            .color(p.success)
+                                                            .size(12.0),
+                                                    );
+                                                } else if ui
                                                     .add_enabled(
                                                         idle,
                                                         theme::ghost_button(p, t!(lang, "Download")),

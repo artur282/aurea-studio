@@ -370,6 +370,12 @@ enum VoicesCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Remove an installed voice from the workspace.
+    Remove {
+        id: String,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -679,6 +685,10 @@ async fn run(cli: Cli) -> Result<(), CliError> {
             }
             VoicesCommand::Download { id, refresh, json } => {
                 commands::voices::download(&workspace, &id, refresh, json)?;
+                Ok(())
+            }
+            VoicesCommand::Remove { id, json } => {
+                commands::voices::remove(&workspace, &id, json)?;
                 Ok(())
             }
         },

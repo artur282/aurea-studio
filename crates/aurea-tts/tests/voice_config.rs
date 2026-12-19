@@ -1,6 +1,7 @@
 use std::path::Path;
 
-use aurea_tts::PiperVoice;
+use aurea_core::CoreError;
+use aurea_tts::{remove_voice, PiperVoice};
 
 fn write_voice(dir: &Path, config: &str) {
     std::fs::create_dir_all(dir).unwrap();
@@ -59,4 +60,31 @@ fn writes_a_bundled_piper_compatible_config_for_vowel_cluster_voices() {
     let original_on_disk: serde_json::Value =
         serde_json::from_slice(&std::fs::read(voice_dir.join("voice.onnx.json")).unwrap()).unwrap();
     assert_eq!(untouched, original_on_disk);
+}
+
+#[test]
+fn removes_an_installed_voice_and_rejects_path_traversal() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("voices");
+    write_voice(
+        &root.join("es_ES-sharvard-medium"),
+        r#"{"audio":{"sample_rate":22050}}"#,
+    );
+    std::fs::write(root.join("outside.txt"), b"keep").unwrap();
+
+    assert!(remove_voice(&root, "es_ES-sharvard-medium").unwrap());
+    assert!(!root.join("es_ES-sharvard-medium").exists());
+    assert!(!remove_voice(&root, "es_ES-sharvard-medium").unwrap());
+    assert!(root.join("outside.txt").is_file());
+
+    for invalid in ["", ".", "..", "../outside.txt", "a/b", "a\\b"] {
+        assert!(
+            matches!(
+                remove_voice(&root, invalid),
+                Err(CoreError::InvalidInput(_))
+            ),
+            "expected invalid voice id {invalid:?}"
+        );
+    }
+    assert!(root.join("outside.txt").is_file());
 }

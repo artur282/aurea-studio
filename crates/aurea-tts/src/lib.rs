@@ -19,7 +19,8 @@ pub use encode::{Encoder, FfmpegEncoder, DEFAULT_OPUS_BITRATE};
 pub use mix::mix_background;
 pub use synthesize::{PiperSynthesizer, Synthesizer};
 pub use voice::{
-    inspect_voice, install_voice, list_voices, parse_voice_name, PiperVoice, VoiceInfo,
+    inspect_voice, install_voice, list_voices, parse_voice_name, remove_voice, PiperVoice,
+    VoiceInfo,
 };
 pub use wav::wav_duration_ms;
 

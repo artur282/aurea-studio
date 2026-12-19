@@ -17,8 +17,8 @@ pub mod workspace;
 pub use aurea_import::ImportOptions;
 pub use services::{
     find_book_files, import_book, import_book_with, import_folder, install_bundled_voices,
-    install_bundled_voices_from, install_voice, list_voices, record_voice, FolderImportSummary,
-    ImportStatus, ImportSummary,
+    install_bundled_voices_from, install_voice, list_voices, record_voice, remove_voice,
+    FolderImportSummary, ImportStatus, ImportSummary,
 };
 pub use settings::{ColorPalette, Language, Settings, Theme, UiStyle};
 pub use workspace::Workspace;

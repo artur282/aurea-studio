@@ -88,6 +88,34 @@ pub fn list_voices(root: &Path) -> Result<Vec<VoiceInfo>, CoreError> {
     Ok(voices)
 }
 
+/// Removes an installed voice package from the voices root.
+///
+/// Only a direct child directory whose name is a single path component is
+/// removed. Returns `false` when the voice is not present.
+pub fn remove_voice(voices_root: &Path, id: &str) -> Result<bool, CoreError> {
+    let mut components = Path::new(id).components();
+    let valid = !id.contains(['/', '\\'])
+        && matches!(components.next(), Some(std::path::Component::Normal(_)))
+        && components.next().is_none();
+    if !valid {
+        return Err(CoreError::InvalidInput(format!("invalid voice id '{id}'")));
+    }
+    let directory = voices_root.join(id);
+    if !directory.exists() {
+        return Ok(false);
+    }
+    if !directory.is_dir() {
+        return Err(CoreError::InvalidInput(format!(
+            "{} is not a voice directory",
+            directory.display()
+        )));
+    }
+    std::fs::remove_dir_all(&directory).map_err(|error| {
+        CoreError::Io(format!("cannot remove {}: {error}", directory.display()))
+    })?;
+    Ok(true)
+}
+
 /// Copies a local voice package into the voices root. It never uses the network.
 pub fn install_voice(source_dir: &Path, voices_root: &Path) -> Result<VoiceInfo, CoreError> {
     let source = inspect_voice(source_dir)?;

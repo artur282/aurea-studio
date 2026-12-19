@@ -187,6 +187,17 @@ pub fn download(
     Ok(())
 }
 
+/// Removes an installed voice from the workspace.
+pub fn remove(workspace: &Workspace, id: &str, as_json: bool) -> Result<(), CoreError> {
+    aurea_pipeline::remove_voice(workspace, id)?;
+    if as_json {
+        println!("{}", json!({"status": "removed", "id": id}));
+    } else {
+        println!("Removed {id}");
+    }
+    Ok(())
+}
+
 /// Downloads the managed Piper runtime into the workspace.
 pub fn piper_install(workspace: &Workspace, force: bool, as_json: bool) -> Result<(), CoreError> {
     let mut last_percent = u64::MAX;

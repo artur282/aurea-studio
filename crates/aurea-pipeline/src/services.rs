@@ -213,6 +213,23 @@ pub fn install_voice(workspace: &Workspace, source: &Path) -> Result<VoiceInfo, 
     Ok(info)
 }
 
+/// Removes an installed voice from the workspace and from the cached store
+/// record, clearing the default voice setting when it pointed at that voice.
+pub fn remove_voice(workspace: &Workspace, id: &str) -> Result<(), CoreError> {
+    let removed = aurea_tts::remove_voice(&workspace.voices_dir(), id)?;
+    let mut store = workspace.open_store_writable()?;
+    let recorded = store.remove_voice(id)?;
+    if !removed && !recorded {
+        return Err(CoreError::NotFound(format!("voice {id}")));
+    }
+    let mut settings = crate::Settings::load(&store)?;
+    if settings.default_voice.as_deref() == Some(id) {
+        settings.default_voice = None;
+        settings.save(&mut store)?;
+    }
+    Ok(())
+}
+
 /// Caches an already-downloaded voice in the store.
 pub fn record_voice(workspace: &Workspace, info: &VoiceInfo) -> Result<(), CoreError> {
     let mut store = workspace.open_store_writable()?;
@@ -343,6 +360,36 @@ mod tests {
         let store = workspace.open_store().unwrap();
         assert_eq!(store.list_books().unwrap().len(), 2);
         assert_eq!(find_book_files(&incoming).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn removes_installed_voice_and_clears_default_setting() {
+        let directory = tempfile::tempdir().unwrap();
+        let workspace = Workspace::from_root(directory.path().join("data"));
+        let source = directory.path().join("source");
+        fake_voice(&source, "es_ES-test-low");
+        let info = install_voice(&workspace, &source.join("es_ES-test-low")).unwrap();
+        assert_eq!(info.id, "es_ES-test-low");
+
+        let mut store = workspace.open_store().unwrap();
+        let mut settings = crate::Settings {
+            default_voice: Some("es_ES-test-low".to_owned()),
+            ..Default::default()
+        };
+        settings.save(&mut store).unwrap();
+        drop(store);
+
+        remove_voice(&workspace, "es_ES-test-low").unwrap();
+        assert!(!workspace.voices_dir().join("es_ES-test-low").exists());
+        let store = workspace.open_store().unwrap();
+        assert!(store.list_voices().unwrap().is_empty());
+        assert_eq!(crate::Settings::load(&store).unwrap().default_voice, None);
+        drop(store);
+
+        assert!(matches!(
+            remove_voice(&workspace, "es_ES-test-low"),
+            Err(CoreError::NotFound(_))
+        ));
     }
 
     fn fake_voice(directory: &Path, id: &str) {

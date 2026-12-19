@@ -5,8 +5,8 @@ use std::path::Path;
 
 use aurea_core::{Book, CoreError, Id, Job};
 use aurea_pipeline::{
-    import_book, import_folder, install_voice, list_voices, FolderImportSummary, ImportSummary,
-    Workspace,
+    import_book, import_folder, install_voice, list_voices, remove_voice, FolderImportSummary,
+    ImportSummary, Workspace,
 };
 use aurea_tts::VoiceInfo;
 
@@ -57,6 +57,12 @@ impl UiModel {
         let info = install_voice(&self.workspace, path)?;
         self.refresh()?;
         Ok(info)
+    }
+
+    pub fn remove_voice(&mut self, id: &str) -> Result<(), CoreError> {
+        remove_voice(&self.workspace, id)?;
+        self.refresh()?;
+        Ok(())
     }
 
     /// Books sorted for display; the store already returns newest first.
@@ -129,6 +135,18 @@ mod tests {
         assert_eq!(model.voices.len(), 1);
         assert_eq!(model.voice_label(), "es_ES-sharvard-medium");
         assert!(model.find_job(&Id::from("nope")).is_none());
+    }
+
+    #[test]
+    fn removes_an_installed_voice_and_refreshes() {
+        let (_directory, workspace) = workspace();
+        let mut model = UiModel::new(workspace);
+        model.refresh().unwrap();
+        assert_eq!(model.voices.len(), 1);
+
+        model.remove_voice("es_ES-sharvard-medium").unwrap();
+        assert!(model.voices.is_empty());
+        assert!(model.remove_voice("es_ES-sharvard-medium").is_err());
     }
 
     #[test]
