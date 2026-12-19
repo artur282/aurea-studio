@@ -1,7 +1,7 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use aurea_core::{now_rfc3339, Book, CoreError, Id, Voice};
+use aurea_core::{now_rfc3339, Book, CoreError, Id, JobStatus, Voice};
 use aurea_tts::VoiceInfo;
 
 use crate::Workspace;
@@ -230,6 +230,27 @@ pub fn remove_voice(workspace: &Workspace, id: &str) -> Result<(), CoreError> {
     Ok(())
 }
 
+/// Removes a conversion job from the press log and cleans its temp folder.
+/// Converted output files are left untouched.
+pub fn remove_job(workspace: &Workspace, id: &str) -> Result<(), CoreError> {
+    let job_id = Id::from(id);
+    let mut store = workspace.open_store_writable()?;
+    let job = store
+        .get_job(&job_id)?
+        .ok_or_else(|| CoreError::NotFound(format!("job {id}")))?;
+    if job.status == JobStatus::Running {
+        return Err(CoreError::InvalidInput(
+            "cannot remove a running job; pause it first".to_owned(),
+        ));
+    }
+    store.delete_job(&job_id)?;
+    let temp = workspace.temp_dir().join(job.id.as_str());
+    if temp.is_dir() {
+        let _ = std::fs::remove_dir_all(&temp);
+    }
+    Ok(())
+}
+
 /// Caches an already-downloaded voice in the store.
 pub fn record_voice(workspace: &Workspace, info: &VoiceInfo) -> Result<(), CoreError> {
     let mut store = workspace.open_store_writable()?;
@@ -388,6 +409,79 @@ mod tests {
 
         assert!(matches!(
             remove_voice(&workspace, "es_ES-test-low"),
+            Err(CoreError::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn removes_a_paused_job_and_keeps_output_but_refuses_running() {
+        use aurea_core::Job;
+        let directory = tempfile::tempdir().unwrap();
+        let workspace = Workspace::from_root(directory.path().join("data"));
+        let mut store = workspace.open_store().unwrap();
+        let now = now_rfc3339();
+        let book = Book {
+            id: Id::from("book-1"),
+            title: "Book".to_owned(),
+            author: None,
+            language: Some("es".to_owned()),
+            cover_path: None,
+            source_path: PathBuf::from("book.epub"),
+            source_hash: "hash".to_owned(),
+            created_at: now.clone(),
+            updated_at: now.clone(),
+        };
+        store.insert_book(&book, &[], "es").unwrap();
+        let output_dir = directory.path().join("out");
+        std::fs::create_dir_all(&output_dir).unwrap();
+        std::fs::write(output_dir.join("book.opus"), b"keep").unwrap();
+        let temp_dir = workspace.temp_dir().join("job-paused");
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        std::fs::write(temp_dir.join("scratch"), b"tmp").unwrap();
+        let paused = Job {
+            id: Id::from("job-paused"),
+            book_id: book.id.clone(),
+            voice_id: "voice".to_owned(),
+            speed: 1.0,
+            status: JobStatus::Paused,
+            progress: 0.4,
+            output_dir: output_dir.clone(),
+            error: None,
+            created_at: now.clone(),
+            updated_at: now.clone(),
+        };
+        store.insert_job(&paused).unwrap();
+        let running = Job {
+            id: Id::from("job-running"),
+            book_id: book.id.clone(),
+            voice_id: "voice".to_owned(),
+            speed: 1.0,
+            status: JobStatus::Queued,
+            progress: 0.0,
+            output_dir: output_dir.clone(),
+            error: None,
+            created_at: now.clone(),
+            updated_at: now.clone(),
+        };
+        store.insert_job(&running).unwrap();
+        let mut running = running;
+        running.status = JobStatus::Running;
+        store.update_job(&running).unwrap();
+        drop(store);
+
+        assert!(matches!(
+            remove_job(&workspace, "job-running"),
+            Err(CoreError::InvalidInput(_))
+        ));
+        remove_job(&workspace, "job-paused").unwrap();
+        assert!(!temp_dir.exists());
+        assert!(output_dir.join("book.opus").is_file());
+        let store = workspace.open_store().unwrap();
+        assert!(store.get_job(&paused.id).unwrap().is_none());
+        assert!(store.get_job(&running.id).unwrap().is_some());
+        drop(store);
+        assert!(matches!(
+            remove_job(&workspace, "missing"),
             Err(CoreError::NotFound(_))
         ));
     }

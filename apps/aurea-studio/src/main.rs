@@ -407,6 +407,12 @@ enum JobsCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Remove a paused, failed or finished job from the press log.
+    Remove {
+        id: String,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -778,6 +784,10 @@ async fn run(cli: Cli) -> Result<(), CliError> {
             }
             JobsCommand::Status { id, json } => {
                 commands::jobs::status(&workspace, &id, json)?;
+                Ok(())
+            }
+            JobsCommand::Remove { id, json } => {
+                commands::jobs::remove(&workspace, &id, json)?;
                 Ok(())
             }
         },

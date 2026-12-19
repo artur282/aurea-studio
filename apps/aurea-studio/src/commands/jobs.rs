@@ -31,6 +31,17 @@ pub fn list(workspace: &Workspace, as_json: bool) -> Result<(), CoreError> {
     Ok(())
 }
 
+/// Removes a job from the press log without deleting converted output files.
+pub fn remove(workspace: &Workspace, id: &str, as_json: bool) -> Result<(), CoreError> {
+    aurea_pipeline::remove_job(workspace, id)?;
+    if as_json {
+        println!("{}", json!({"status": "removed", "id": id}));
+    } else {
+        println!("Removed job {id}");
+    }
+    Ok(())
+}
+
 /// Shows one job with its per-chapter state.
 pub fn status(workspace: &Workspace, id: &str, as_json: bool) -> Result<(), CoreError> {
     let store = workspace.open_store_read_only()?;

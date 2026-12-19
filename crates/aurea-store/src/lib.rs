@@ -1156,6 +1156,14 @@ CREATE TABLE IF NOT EXISTS pronunciations (
         collect(rows)
     }
 
+    pub fn delete_job(&mut self, id: &Id) -> Result<bool, CoreError> {
+        let deleted = self
+            .connection
+            .execute("DELETE FROM jobs WHERE id = ?1", params![id.as_str()])
+            .map_err(|error| storage("deleting a job", error))?;
+        Ok(deleted > 0)
+    }
+
     pub fn recover_interrupted_jobs(&mut self) -> Result<usize, CoreError> {
         let now = now_rfc3339();
         let transaction = self
@@ -1550,6 +1558,31 @@ mod tests {
         assert_eq!(store.get_job(&job.id).unwrap().unwrap().progress, 1.0);
         let missing = store.set_job_progress(&Id::from("nope"), 0.5).unwrap_err();
         assert!(matches!(missing, CoreError::NotFound(_)));
+    }
+
+    #[test]
+    fn deletes_a_job_and_cascades_chapters() {
+        let mut store = Store::open_in_memory().unwrap();
+        let book = sample_book("book-1", "hash-1");
+        store.insert_book(&book, &sample_chapters(), "es").unwrap();
+        let chapters = store.chapters(&book.id).unwrap();
+        let job = sample_job();
+        store.insert_job(&job).unwrap();
+        store
+            .upsert_job_chapter(&JobChapter {
+                job_id: job.id.clone(),
+                chapter_id: chapters[0].id.clone(),
+                status: JobStatus::Completed,
+                audio_path: None,
+                duration_ms: Some(1200),
+                text_hash: None,
+            })
+            .unwrap();
+        assert!(store.delete_job(&job.id).unwrap());
+        assert!(!store.delete_job(&job.id).unwrap());
+        assert!(store.get_job(&job.id).unwrap().is_none());
+        assert!(store.job_chapters(&job.id).unwrap().is_empty());
+        assert_eq!(store.list_books().unwrap().len(), 1);
     }
 
     #[test]

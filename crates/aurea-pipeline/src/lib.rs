@@ -17,8 +17,8 @@ pub mod workspace;
 pub use aurea_import::ImportOptions;
 pub use services::{
     find_book_files, import_book, import_book_with, import_folder, install_bundled_voices,
-    install_bundled_voices_from, install_voice, list_voices, record_voice, remove_voice,
-    FolderImportSummary, ImportStatus, ImportSummary,
+    install_bundled_voices_from, install_voice, list_voices, record_voice, remove_job,
+    remove_voice, FolderImportSummary, ImportStatus, ImportSummary,
 };
 pub use settings::{ColorPalette, Language, Settings, Theme, UiStyle};
 pub use workspace::Workspace;
@@ -498,12 +498,21 @@ fn open_job(
         .find(|job| {
             job.voice_id == voice_id
                 && job.output_dir == output_dir
-                && matches!(job.status, JobStatus::Queued | JobStatus::Paused)
+                && matches!(
+                    job.status,
+                    JobStatus::Queued | JobStatus::Paused | JobStatus::Failed
+                )
         })
         .cloned();
     if let Some(mut job) = resumable {
+        if job.status == JobStatus::Failed {
+            job.status = JobStatus::Queued;
+            job.updated_at = now_rfc3339();
+            store.update_job(&job)?;
+        }
         job.status = JobStatus::Running;
         job.speed = request.speed;
+        job.error = None;
         job.updated_at = now_rfc3339();
         store.update_job(&job)?;
         return Ok(job);
@@ -875,6 +884,66 @@ fn write_json_atomic(path: &Path, value: &serde_json::Value) -> Result<(), CoreE
     std::fs::write(&temporary, json)?;
     std::fs::rename(&temporary, path)
         .map_err(|error| CoreError::Io(format!("cannot publish {}: {error}", path.display())))
+}
+
+#[cfg(test)]
+mod job_tests {
+    use super::*;
+    use aurea_core::Book;
+
+    #[test]
+    fn resumes_a_failed_job_in_place() {
+        let directory = tempfile::tempdir().unwrap();
+        let workspace = crate::Workspace::from_root(directory.path().join("data"));
+        let mut store = workspace.open_store().unwrap();
+        let now = now_rfc3339();
+        let book = Book {
+            id: Id::from("book-1"),
+            title: "Book".to_owned(),
+            author: None,
+            language: Some("es".to_owned()),
+            cover_path: None,
+            source_path: PathBuf::from("book.epub"),
+            source_hash: "hash".to_owned(),
+            created_at: now.clone(),
+            updated_at: now.clone(),
+        };
+        store.insert_book(&book, &[], "es").unwrap();
+        let output_dir = directory.path().join("out");
+        let failed = Job {
+            id: Id::from("job-1"),
+            book_id: book.id.clone(),
+            voice_id: "voice".to_owned(),
+            speed: 1.0,
+            status: JobStatus::Failed,
+            progress: 0.5,
+            output_dir: output_dir.clone(),
+            error: Some("boom".to_owned()),
+            created_at: now.clone(),
+            updated_at: now,
+        };
+        store.insert_job(&failed).unwrap();
+        let request = ConvertRequest {
+            book_id: book.id.clone(),
+            voice: None,
+            speed: 1.25,
+            output_dir: Some(output_dir.clone()),
+            bitrate: None,
+            keep_temp: false,
+            force: false,
+            cancel: None,
+            background: None,
+            background_volume: DEFAULT_BACKGROUND_VOLUME,
+        };
+        let resumed = open_job(&mut store, &book, "voice", &request, &output_dir).unwrap();
+        assert_eq!(resumed.id, failed.id);
+        assert_eq!(resumed.status, JobStatus::Running);
+        assert_eq!(resumed.speed, 1.25);
+        assert!(resumed.error.is_none());
+        let stored = store.get_job(&failed.id).unwrap().unwrap();
+        assert_eq!(stored.status, JobStatus::Running);
+        assert!(stored.error.is_none());
+    }
 }
 
 #[cfg(test)]
