@@ -36,6 +36,33 @@ pub fn import_book_with(
     path: &Path,
     options: &aurea_import::ImportOptions,
 ) -> Result<ImportSummary, CoreError> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        import_book_inner(workspace, path, options)
+    })) {
+        Ok(result) => result,
+        Err(payload) => Err(CoreError::Import(format!(
+            "unexpected import failure in {}: {}",
+            path.display(),
+            panic_message(payload.as_ref())
+        ))),
+    }
+}
+
+fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+    if let Some(message) = payload.downcast_ref::<&str>() {
+        (*message).to_owned()
+    } else if let Some(message) = payload.downcast_ref::<String>() {
+        message.clone()
+    } else {
+        "unknown panic".to_owned()
+    }
+}
+
+fn import_book_inner(
+    workspace: &Workspace,
+    path: &Path,
+    options: &aurea_import::ImportOptions,
+) -> Result<ImportSummary, CoreError> {
     let imported = aurea_import::import_with(path, options)?;
     let mut store = workspace.open_store_writable()?;
     if let Some(existing) = store.find_book_by_hash(&imported.source_hash)? {

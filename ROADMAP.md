@@ -42,6 +42,7 @@
 - [x] Post-v1: document unsigned macOS as final; Developer ID/notarization is not planned (issue #39).
 - [x] Post-v1: UI pass with native file/folder pickers and folder scan, real book covers, voice catalog preview and language filters, settings cleanup with folder pickers and verified self-update from GitHub releases (issue #41; ADR 0027).
 - [x] Post-v1: remove the bottom status footer; conversion progress/cancel/done live in the Press run panel and status messages use the header (issue #42; ADR 0028).
+- [x] Post-v1: fix folder-scan crash on EPUBs with multibyte words before punctuation and catch per-book import panics so a bad file is reported as failed instead of closing the app (issue #43).
 
 ## Next
 

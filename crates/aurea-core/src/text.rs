@@ -226,11 +226,12 @@ fn is_protected_period(
     if !sits_inside_token {
         return false;
     }
-    let word_start = byte - token.len();
+    let trimmed =
+        paragraph[..byte].trim_end_matches(|character: char| !character.is_alphanumeric());
+    let word_start = trimmed.len() - token.len();
     let mut token_start = word_start;
     while token_start > 0 {
-        let previous_byte = paragraph[..token_start].len();
-        let Some(last) = paragraph[..previous_byte].chars().last() else {
+        let Some(last) = paragraph[..token_start].chars().next_back() else {
             break;
         };
         if last.is_whitespace() || matches!(last, '(' | ')' | '"' | '\'' | '«' | '»') {
@@ -492,6 +493,19 @@ mod tests {
     fn previous_word_handles_multibyte_delimiters() {
         assert_eq!(previous_word("a «b", 5), "b");
         assert_eq!(previous_word("a \u{2060}b", 6), "b");
+    }
+
+    #[test]
+    fn protects_periods_after_multibyte_words_with_trailing_punctuation() {
+        let text = "El añ .Algo raro. Fin.";
+        assert_eq!(
+            split_sentences(text, "es"),
+            vec!["El añ .", "Algo raro.", "Fin."]
+        );
+        assert_eq!(
+            split_sentences("La niñez .Otra vez.", "es"),
+            vec!["La niñez .", "Otra vez."]
+        );
     }
 
     #[test]
