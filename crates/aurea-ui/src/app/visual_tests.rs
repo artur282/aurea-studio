@@ -112,7 +112,17 @@ fn seed_populated(workspace: &Workspace) {
     install_voice(workspace, "en_US-ryan-high");
     fake_piper(workspace);
 
-    let books = [
+    let cover_path = workspace.library_dir().join("book-faros-cover.png");
+    std::fs::create_dir_all(workspace.library_dir()).unwrap();
+    let cover = image::RgbaImage::from_fn(96, 128, |x, y| {
+        if (y > 78 && y < 104) || (x > 22 && x < 30) {
+            image::Rgba([242, 85, 44, 255])
+        } else {
+            image::Rgba([29, 63, 214, 255])
+        }
+    });
+    cover.save(&cover_path).unwrap();
+    let mut books = [
         book(
             "book-faros",
             "La ciudad de los faros",
@@ -146,6 +156,7 @@ fn seed_populated(workspace: &Workspace) {
             "2026-12-09T10:00:00.000Z",
         ),
     ];
+    books[0].cover_path = Some(cover_path);
 
     let mut store = workspace.open_store().unwrap();
     for (index, item) in books.iter().enumerate() {

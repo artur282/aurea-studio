@@ -1,8 +1,11 @@
-//! Procedural typographic book jackets.
+//! Book covers for the shelf and production docket.
 //!
-//! Each book gets a deterministic duotone sleeve seeded from its id: no
-//! external cover assets are required, and the same book looks the same in
+//! When a book has a decodable cover image it is drawn with a center crop
+//! and cached as an egui texture. Otherwise each book gets a deterministic
+//! typographic jacket seeded from its id, so the same book looks the same in
 //! the shelf, the production docket and the visual snapshots.
+
+use std::path::Path;
 
 use aurea_core::Book;
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, Response, Sense, Stroke, Vec2};
@@ -122,6 +125,55 @@ fn truncate(text: &str, max_chars: usize) -> String {
     }
 }
 
+fn cover_image(path: &Path) -> Option<egui::ColorImage> {
+    let image = image::open(path).ok()?;
+    let (source_width, source_height) = (image.width(), image.height());
+    if source_width == 0 || source_height == 0 {
+        return None;
+    }
+    let scaled = if source_width > 512 || source_height > 768 {
+        image.thumbnail(512, 768)
+    } else {
+        image
+    };
+    let rgba = scaled.to_rgba8();
+    let (width, height) = rgba.dimensions();
+    Some(egui::ColorImage::from_rgba_unmultiplied(
+        [width as usize, height as usize],
+        rgba.as_raw(),
+    ))
+}
+
+fn cover_texture(ctx: &egui::Context, path: &Path) -> Option<egui::TextureHandle> {
+    let id = egui::Id::unique(("book-cover-texture", path.to_path_buf()));
+    if let Some(cached) = ctx.data(|data| data.get_temp::<Option<egui::TextureHandle>>(id)) {
+        return cached;
+    }
+    let handle = cover_image(path).map(|image| {
+        ctx.load_texture(
+            format!("book-cover:{}", path.display()),
+            image,
+            egui::TextureOptions::LINEAR,
+        )
+    });
+    ctx.data_mut(|data| data.insert_temp(id, handle.clone()));
+    handle
+}
+
+fn cover_uv(image_size: Vec2, face: Rect) -> Rect {
+    let image_aspect = image_size.x / image_size.y.max(1.0);
+    let face_aspect = face.width() / face.height().max(1.0);
+    if image_aspect > face_aspect {
+        let width = face_aspect / image_aspect;
+        let left = (1.0 - width) / 2.0;
+        Rect::from_min_max(Pos2::new(left, 0.0), Pos2::new(left + width, 1.0))
+    } else {
+        let height = image_aspect / face_aspect;
+        let top = (1.0 - height) / 2.0;
+        Rect::from_min_max(Pos2::new(0.0, top), Pos2::new(1.0, top + height))
+    }
+}
+
 fn paint_cover(
     painter: &egui::Painter,
     face: Rect,
@@ -130,6 +182,26 @@ fn paint_cover(
     selected: bool,
     offset: Option<Color32>,
 ) {
+    if let Some(path) = book.cover_path.as_deref() {
+        if let Some(texture) = cover_texture(painter.ctx(), path) {
+            let p = painter.with_clip_rect(face.expand(8.0));
+            if let Some(offset_color) = offset {
+                p.rect_filled(face.translate(Vec2::new(3.0, 3.0)), 0.0, offset_color);
+            }
+            p.rect_filled(face, 0.0, INK);
+            let uv = cover_uv(texture.resolution_vec2(), face);
+            p.with_clip_rect(face)
+                .image(texture.id(), face, uv, Color32::WHITE);
+            let outline = if selected { 2.5 } else { 1.5 };
+            p.rect_stroke(
+                face,
+                0.0,
+                Stroke::new(outline, INK),
+                egui::StrokeKind::Inside,
+            );
+            return;
+        }
+    }
     let seed = seed_for(book);
     let style = style_for(seed);
     let p = painter.with_clip_rect(face.expand(8.0));
@@ -284,8 +356,8 @@ fn paint_cover(
     );
 }
 
-/// Draws a clickable procedural jacket. The returned response covers the
-/// jacket plus its small print-offset block when selected.
+/// Draws a clickable jacket (the real cover when available). The returned
+/// response covers the jacket plus its small print-offset block when selected.
 pub fn book_cover(
     ui: &mut egui::Ui,
     book: &Book,
@@ -329,4 +401,49 @@ pub fn book_jacket(ui: &mut egui::Ui, book: &Book, index: usize, size: Vec2) -> 
     let offset = Some(offset_for(style_for(seed_for(book)), p));
     paint_cover(ui.painter(), face, book, index, true, offset);
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decodes_missing_and_corrupt_covers() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("cover.png");
+        let image = image::RgbaImage::from_pixel(40, 60, image::Rgba([10, 20, 30, 255]));
+        image.save(&path).unwrap();
+
+        let decoded = cover_image(&path).unwrap();
+        assert_eq!(decoded.resolution(), [40, 60]);
+        assert!(cover_image(&directory.path().join("missing.png")).is_none());
+        let corrupt = directory.path().join("corrupt.png");
+        std::fs::write(&corrupt, b"not an image").unwrap();
+        assert!(cover_image(&corrupt).is_none());
+    }
+
+    #[test]
+    fn caches_cover_texture_per_path() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("cover.png");
+        image::RgbaImage::from_pixel(20, 30, image::Rgba([200, 30, 40, 255]))
+            .save(&path)
+            .unwrap();
+        let context = egui::Context::default();
+        let first = cover_texture(&context, &path).unwrap();
+        let second = cover_texture(&context, &path).unwrap();
+        assert_eq!(first.id(), second.id());
+        assert!(cover_texture(&context, &directory.path().join("missing.png")).is_none());
+    }
+
+    #[test]
+    fn crops_real_covers_to_the_face_aspect() {
+        let face = Rect::from_min_size(Pos2::ZERO, Vec2::new(100.0, 140.0));
+        let wide = cover_uv(Vec2::new(300.0, 200.0), face);
+        assert!((wide.width() - 100.0 / 140.0 * 200.0 / 300.0).abs() < 1e-5);
+        assert!((wide.height() - 1.0).abs() < 1e-5);
+        let tall = cover_uv(Vec2::new(200.0, 400.0), face);
+        assert!((tall.width() - 1.0).abs() < 1e-5);
+        assert!((tall.height() - (200.0 / 400.0) / (100.0 / 140.0)).abs() < 1e-5);
+    }
 }
