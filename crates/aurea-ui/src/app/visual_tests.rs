@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use aurea_core::{Book, Id, ImportedChapter, Job, JobStatus};
 use aurea_pipeline::waveform::Waveform;
-use aurea_pipeline::{Language, Theme, Workspace};
+use aurea_pipeline::{ColorPalette, Language, Theme, UiStyle, Workspace};
 use aurea_voices::{CatalogEntry, CatalogFile, CatalogLanguage, VoiceCatalog};
 use eframe::egui;
 use egui_kittest::kittest::Queryable;
@@ -44,8 +44,13 @@ fn build_harness_with_size(
         })
         .with_max_steps(16)
         .with_context_setup(move |ctx| {
-            theme::install_fonts(ctx);
-            theme::apply(ctx, dark);
+            theme::install_fonts(ctx, aurea_pipeline::UiStyle::PressingRoom);
+            theme::apply(
+                ctx,
+                dark,
+                aurea_pipeline::UiStyle::PressingRoom,
+                aurea_pipeline::ColorPalette::PressInk,
+            );
         })
         .build_ui_state(
             |ui, app: &mut StudioApp| {
@@ -403,6 +408,105 @@ fn renders_chinese_library_snapshot() {
 #[test]
 fn renders_hindi_library_snapshot() {
     render_localized_library(Language::Hi, "hindi", "library-hindi");
+}
+
+fn render_styled_library(
+    style: UiStyle,
+    palette: ColorPalette,
+    dark: bool,
+    fixture: &str,
+    snapshot_name: &str,
+) {
+    let mut app = populated_app_named(fixture);
+    app.settings.style = style;
+    app.settings.palette = palette;
+    if dark {
+        app.settings.theme = Theme::Dark;
+        app.applied_dark = None;
+    }
+    let mut harness = build_harness(app, dark);
+    snapshot(&mut harness, snapshot_name);
+    drop(harness);
+    let _ = std::fs::remove_dir_all(fixture_root(fixture));
+}
+
+#[test]
+fn renders_reading_room_style_snapshot() {
+    render_styled_library(
+        UiStyle::ReadingRoom,
+        ColorPalette::PressInk,
+        false,
+        "style-reading-room",
+        "library-reading-room",
+    );
+}
+
+#[test]
+fn renders_tape_deck_style_snapshot() {
+    render_styled_library(
+        UiStyle::TapeDeck,
+        ColorPalette::PressInk,
+        false,
+        "style-tape-deck",
+        "library-tape-deck",
+    );
+}
+
+#[test]
+fn renders_blueprint_style_snapshot() {
+    render_styled_library(
+        UiStyle::Blueprint,
+        ColorPalette::PressInk,
+        false,
+        "style-blueprint",
+        "library-blueprint",
+    );
+}
+
+#[test]
+fn renders_botanical_palette_snapshot() {
+    render_styled_library(
+        UiStyle::PressingRoom,
+        ColorPalette::Botanical,
+        false,
+        "palette-botanical",
+        "library-botanical",
+    );
+}
+
+#[test]
+fn renders_blueprint_harbor_dark_snapshot() {
+    render_styled_library(
+        UiStyle::Blueprint,
+        ColorPalette::Harbor,
+        true,
+        "style-blueprint-harbor-dark",
+        "library-blueprint-harbor-dark",
+    );
+}
+
+#[test]
+fn settings_switches_style_and_palette_live() {
+    let app = populated_app_named("appearance-picker");
+    let mut harness = build_harness(app, false);
+    harness.state_mut().tab = Tab::Settings;
+    harness.run();
+    for style in UiStyle::ALL {
+        harness.get_by_label(style.label()).click();
+        harness.run();
+        assert_eq!(harness.state().settings.style, style);
+        harness.run();
+        assert_eq!(harness.state().applied_style, style);
+    }
+    for palette in ColorPalette::ALL {
+        harness.get_by_label(palette.label()).click();
+        harness.run();
+        assert_eq!(harness.state().settings.palette, palette);
+        harness.run();
+        assert_eq!(harness.state().applied_palette, palette);
+    }
+    drop(harness);
+    let _ = std::fs::remove_dir_all(fixture_root("appearance-picker"));
 }
 
 #[test]

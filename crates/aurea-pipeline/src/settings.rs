@@ -11,6 +11,67 @@ use crate::Workspace;
 /// Key under which the JSON document lives in the settings table.
 pub const SETTINGS_KEY: &str = "app.settings";
 
+/// Interface personality: typography, shape, spacing and panel treatment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, Hash)]
+#[serde(rename_all = "kebab-case")]
+pub enum UiStyle {
+    #[default]
+    PressingRoom,
+    ReadingRoom,
+    TapeDeck,
+    Blueprint,
+}
+
+impl UiStyle {
+    pub const ALL: [Self; 4] = [
+        Self::PressingRoom,
+        Self::ReadingRoom,
+        Self::TapeDeck,
+        Self::Blueprint,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::PressingRoom => "Pressing Room",
+            Self::ReadingRoom => "Reading Room",
+            Self::TapeDeck => "Tape Deck",
+            Self::Blueprint => "Blueprint",
+        }
+    }
+}
+
+/// Curated color palette; every preset has light and dark variants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, Hash)]
+#[serde(rename_all = "kebab-case")]
+pub enum ColorPalette {
+    #[default]
+    PressInk,
+    Botanical,
+    Harbor,
+    Lamplight,
+    MonoInk,
+}
+
+impl ColorPalette {
+    pub const ALL: [Self; 5] = [
+        Self::PressInk,
+        Self::Botanical,
+        Self::Harbor,
+        Self::Lamplight,
+        Self::MonoInk,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::PressInk => "Press ink",
+            Self::Botanical => "Botanical",
+            Self::Harbor => "Harbor",
+            Self::Lamplight => "Lamplight",
+            Self::MonoInk => "Mono ink",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "kebab-case")]
 pub enum Theme {
@@ -132,6 +193,10 @@ pub struct Settings {
     /// Background gain relative to speech, 0.0..=1.0.
     pub background_volume: f32,
     pub theme: Theme,
+    /// Interface style; independent of light/dark mode and color palette.
+    pub style: UiStyle,
+    /// Color palette; each preset includes light and dark variants.
+    pub palette: ColorPalette,
     /// Interface language; `System` follows the desktop locale.
     pub language: Language,
 }
@@ -147,6 +212,8 @@ impl Default for Settings {
             background_audio: None,
             background_volume: crate::DEFAULT_BACKGROUND_VOLUME,
             theme: Theme::System,
+            style: UiStyle::PressingRoom,
+            palette: ColorPalette::PressInk,
             language: Language::System,
         }
     }
@@ -222,6 +289,8 @@ mod tests {
         let settings = Settings::load(&store).unwrap();
         assert_eq!(settings, Settings::default());
         assert_eq!(settings.theme, Theme::System);
+        assert_eq!(settings.style, UiStyle::PressingRoom);
+        assert_eq!(settings.palette, ColorPalette::PressInk);
         assert_eq!(settings.language, Language::System);
         assert_eq!(settings.default_speed, 1.0);
     }
@@ -238,6 +307,8 @@ mod tests {
             background_audio: Some(PathBuf::from("/tmp/rain.ogg")),
             background_volume: 0.2,
             theme: Theme::Dark,
+            style: UiStyle::Blueprint,
+            palette: ColorPalette::Harbor,
             language: Language::Es,
         };
         settings.save(&mut store).unwrap();
@@ -272,6 +343,8 @@ mod tests {
         let mut loaded = Settings::load(&store).unwrap();
         assert_eq!(loaded.default_speed, 1.1);
         assert_eq!(loaded.theme, Theme::Dark);
+        assert_eq!(loaded.style, UiStyle::PressingRoom);
+        assert_eq!(loaded.palette, ColorPalette::PressInk);
         loaded.save(&mut store).unwrap();
         let saved = store.get_setting(SETTINGS_KEY).unwrap().unwrap();
         assert!(!saved.contains("font_scale"));

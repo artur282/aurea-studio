@@ -7,7 +7,7 @@ use eframe::egui::Stroke;
 use aurea_core::{Book, CoreError};
 use aurea_pipeline::update::UpdateInfo;
 use aurea_pipeline::waveform::Waveform;
-use aurea_pipeline::{Language, Settings, Theme, Workspace};
+use aurea_pipeline::{ColorPalette, Language, Settings, Theme, UiStyle, Workspace};
 use aurea_tts::VoiceInfo;
 
 use aurea_voices::{CatalogEntry, VoiceCatalog};
@@ -50,7 +50,7 @@ pub fn run(workspace: Workspace) -> Result<(), CoreError> {
         "Aurea Studio",
         options,
         Box::new(move |context| {
-            theme::install_fonts(&context.egui_ctx);
+            theme::install_fonts(&context.egui_ctx, UiStyle::PressingRoom);
             Ok(Box::new(StudioApp::new(workspace)))
         }),
     )
@@ -133,6 +133,8 @@ struct StudioApp {
     lang: Language,
     applied_theme: Theme,
     applied_dark: Option<bool>,
+    applied_style: UiStyle,
+    applied_palette: ColorPalette,
     icon_sent: bool,
 }
 
@@ -207,6 +209,8 @@ impl StudioApp {
             lang,
             applied_theme: Theme::System,
             applied_dark: None,
+            applied_style: UiStyle::PressingRoom,
+            applied_palette: ColorPalette::PressInk,
             icon_sent: false,
             catalog: None,
             catalog_task: None,
@@ -1595,6 +1599,15 @@ impl StudioApp {
         }
     }
 
+    fn style_choice(&mut self, ui: &mut egui::Ui, p: &theme::Palette, style: UiStyle, label: &str) {
+        if ui
+            .add(theme::nav_tab(p, self.settings.style == style, label))
+            .clicked()
+        {
+            self.settings.style = style;
+        }
+    }
+
     fn settings(&mut self, ui: &mut egui::Ui) {
         let lang = self.lang;
         let p = theme::current(ui);
@@ -1647,6 +1660,85 @@ impl StudioApp {
             .max_height(content_height)
             .show(ui, |ui| {
                 let form_width = (ui.available_width() - pad * 2.0 - 12.0).max(240.0);
+                theme::panel_frame(ui).show(ui, |ui| {
+                    ui.set_min_width(form_width);
+                    ui.set_max_width(form_width);
+                    ui.label(theme::display(t!(lang, "Appearance"), 19.0).color(p.ink));
+                    theme::hairline(ui);
+                    ui.horizontal(|ui| {
+                        ui.label(theme::mono(t!(lang, "Theme")).color(p.muted).size(12.0));
+                        self.theme_choice(ui, p, Theme::System, t!(lang, "System"));
+                        self.theme_choice(ui, p, Theme::Light, t!(lang, "Light"));
+                        self.theme_choice(ui, p, Theme::Dark, t!(lang, "Dark"));
+                    });
+                    ui.add_space(6.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(theme::mono(t!(lang, "Style")).color(p.muted).size(12.0));
+                        for style in UiStyle::ALL {
+                            let label = t!(lang, style.label());
+                            self.style_choice(ui, p, style, label);
+                        }
+                    });
+                    ui.add_space(6.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(theme::mono(t!(lang, "Palette")).color(p.muted).size(12.0));
+                        for palette in ColorPalette::ALL {
+                            let label = t!(lang, palette.label());
+                            if theme::palette_chip(
+                                ui,
+                                p,
+                                palette,
+                                self.settings.palette == palette,
+                                label,
+                            )
+                            .clicked()
+                            {
+                                self.settings.palette = palette;
+                            }
+                        }
+                    });
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        let label =
+                            ui.label(theme::mono(t!(lang, "Language")).color(p.muted).size(12.0));
+                        let automatic = tf!(
+                            lang,
+                            "Automatic ({})",
+                            self.settings.language.resolved().native_name()
+                        );
+                        let selected = match self.settings.language {
+                            Language::System => automatic.clone(),
+                            other => other.native_name().to_owned(),
+                        };
+                        let combo = egui::ComboBox::from_id_salt("settings-language")
+                            .selected_text(theme::mono(selected).color(p.ink))
+                            .width(220.0)
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(
+                                    &mut self.settings.language,
+                                    Language::System,
+                                    &automatic,
+                                );
+                                for language in Language::ALL {
+                                    ui.selectable_value(
+                                        &mut self.settings.language,
+                                        language,
+                                        language.native_name(),
+                                    );
+                                }
+                            });
+                        combo.response.labelled_by(label.id);
+                    });
+                    ui.label(
+                        theme::body(
+                            t!(lang, "Changes preview immediately; Save settings persists them."),
+                        )
+                        .color(p.muted)
+                        .size(13.0),
+                    );
+                });
+                ui.add_space(10.0);
+
                 theme::panel_frame(ui).show(ui, |ui| {
                     ui.set_min_width(form_width);
                     ui.set_max_width(form_width);
@@ -1782,59 +1874,6 @@ impl StudioApp {
                             .text(t!(lang, "Volume"))
                             .max_decimals(2)
                             .trailing_fill(true),
-                    );
-                });
-                ui.add_space(10.0);
-
-                theme::panel_frame(ui).show(ui, |ui| {
-                    ui.set_min_width(form_width);
-                    ui.set_max_width(form_width);
-                    ui.label(theme::display(t!(lang, "Appearance"), 19.0).color(p.ink));
-                    theme::hairline(ui);
-                    ui.horizontal(|ui| {
-                        ui.label(theme::mono(t!(lang, "Theme")).color(p.muted).size(12.0));
-                        self.theme_choice(ui, p, Theme::System, t!(lang, "System"));
-                        self.theme_choice(ui, p, Theme::Light, t!(lang, "Light"));
-                        self.theme_choice(ui, p, Theme::Dark, t!(lang, "Dark"));
-                    });
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        let label =
-                            ui.label(theme::mono(t!(lang, "Language")).color(p.muted).size(12.0));
-                        let automatic = tf!(
-                            lang,
-                            "Automatic ({})",
-                            self.settings.language.resolved().native_name()
-                        );
-                        let selected = match self.settings.language {
-                            Language::System => automatic.clone(),
-                            other => other.native_name().to_owned(),
-                        };
-                        let combo = egui::ComboBox::from_id_salt("settings-language")
-                            .selected_text(theme::mono(selected).color(p.ink))
-                            .width(220.0)
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(
-                                    &mut self.settings.language,
-                                    Language::System,
-                                    &automatic,
-                                );
-                                for language in Language::ALL {
-                                    ui.selectable_value(
-                                        &mut self.settings.language,
-                                        language,
-                                        language.native_name(),
-                                    );
-                                }
-                            });
-                        combo.response.labelled_by(label.id);
-                    });
-                    ui.label(
-                        theme::body(
-                            t!(lang, "Theme changes preview immediately; Save settings persists it."),
-                        )
-                        .color(p.muted)
-                        .size(13.0),
                     );
                 });
                 ui.add_space(10.0);
@@ -1982,10 +2021,16 @@ impl StudioApp {
             Theme::Dark => true,
             Theme::System => context.system_theme() == Some(egui::Theme::Dark),
         };
-        if self.applied_theme != self.settings.theme || self.applied_dark != Some(dark) {
-            theme::apply(context, dark);
+        if self.applied_theme != self.settings.theme
+            || self.applied_dark != Some(dark)
+            || self.applied_style != self.settings.style
+            || self.applied_palette != self.settings.palette
+        {
+            theme::apply(context, dark, self.settings.style, self.settings.palette);
             self.applied_theme = self.settings.theme;
             self.applied_dark = Some(dark);
+            self.applied_style = self.settings.style;
+            self.applied_palette = self.settings.palette;
         }
     }
 
@@ -2308,7 +2353,7 @@ impl StudioApp {
             .min_size([680.0, 440.0])
             .resizable(true)
             .collapsible(false)
-            .frame(theme::window_frame(p))
+            .frame(theme::window_frame(context, p))
             .show(context, |ui| {
                 event = self.editor.show(ui, &workspace, &book, lang);
             });
