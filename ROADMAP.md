@@ -40,6 +40,7 @@
 - [x] Post-v1: Pressing Room desktop UX/UI redesign with procedural book jackets, production-docket controls, proofing desk, casting directory, press log and studio ledger (issue #38; ADR 0026).
 - [x] Post-v1: automated visual regression snapshots for the egui desktop shell, with accessibility checks and CI software-Vulkan support (issue #37).
 - [x] Post-v1: document unsigned macOS as final; Developer ID/notarization is not planned (issue #39).
+- [x] Post-v1: UI pass with native file/folder pickers and folder scan, real book covers, voice catalog preview and language filters, settings cleanup with folder pickers and verified self-update from GitHub releases (issue #41; ADR 0027).
 
 ## Next
 
@@ -50,7 +51,7 @@
 - The release artifacts target Ubuntu 24.04 (the CI runner glibc floor); older distributions need a source build.
 - FFmpeg remains a system dependency; a static build can be selected with `AUREA_FFMPEG`.
 - macOS builds are intentionally unsigned (Developer ID/notarization is not planned); the Windows installer uses a self-signed test certificate and still triggers SmartScreen.
-- The update check is manual and report-only; there is no automatic download or installation.
+- Self-update is explicit (Settings > Updates or `update install`) and verified with `SHA256SUMS`; it replaces the portable binary, AppImage path or macOS app bundle, while package-managed installs rely on their package manager when the binary is not writable.
 - MCP `convert_book` blocks the stdio server while it runs; acceptable for a local single-user server in v1.
 - PDF imports the text layer and OCR covers pages with no text layer, including image-only pages of mixed PDFs. Complex layouts may need manual chapter review.
 - Android sidecar export still matches the imported source book, so heavily edited or restructured books should use M4B/MP3 export or a re-import.

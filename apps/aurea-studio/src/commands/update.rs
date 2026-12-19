@@ -44,11 +44,12 @@ pub fn install(as_json: bool) -> Result<(), CoreError> {
     let mut last_message = String::new();
     let mut last_decile = u8::MAX;
     update::install(&info, &mut |progress| {
-        let decile = if progress.total == 0 {
-            0
-        } else {
-            ((progress.received.saturating_mul(10)) / progress.total) as u8
-        };
+        let decile = progress
+            .received
+            .saturating_mul(10)
+            .checked_div(progress.total)
+            .unwrap_or(0)
+            .min(10) as u8;
         if progress.message != last_message || decile != last_decile {
             if progress.total == 0 {
                 eprintln!("{}", progress.message);
