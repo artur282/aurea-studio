@@ -15,6 +15,7 @@ use aurea_pipeline::audiobook::AudioFormat;
 
 use crate::convert::{start, ConvertHandle};
 use crate::cover;
+use crate::dialogs;
 use crate::downloads::{
     start_catalog, start_export, start_piper_install, start_voice_download, start_waveform,
     TaskHandle, TaskOutcome,
@@ -68,6 +69,7 @@ enum Action {
         book_id: String,
     },
     Import(PathBuf),
+    ImportFolder(PathBuf),
     InstallVoice(PathBuf),
     Convert {
         book_id: String,
@@ -102,7 +104,6 @@ struct StudioApp {
     model: UiModel,
     tab: Tab,
     selected: usize,
-    import_path: String,
     voice_path: String,
     voice_index: usize,
     speed: f32,
@@ -175,7 +176,6 @@ impl StudioApp {
             model,
             tab: Tab::Library,
             selected: 0,
-            import_path: String::new(),
             voice_path: String::new(),
             voice_index,
             speed,
@@ -225,7 +225,6 @@ impl StudioApp {
             },
             Action::Import(path) => {
                 if path.as_os_str().is_empty() {
-                    self.model.status = "Type the path to an EPUB or PDF file first".to_owned();
                     return;
                 }
                 match self.model.import(&path) {
@@ -239,6 +238,33 @@ impl StudioApp {
                     Err(error) => self.model.status = error.to_string(),
                 }
             }
+            Action::ImportFolder(path) => match self.model.import_folder(&path) {
+                Ok(summary) => {
+                    let mut status = if summary.scanned == 0 {
+                        format!("No EPUB or PDF files found in {}", path.display())
+                    } else {
+                        format!(
+                            "Scanned {}: {} imported, {} duplicates, {} failed",
+                            path.display(),
+                            summary.imported.len(),
+                            summary.duplicates,
+                            summary.failed.len()
+                        )
+                    };
+                    if let Some((file, error)) = summary.failed.first() {
+                        let name = file
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .unwrap_or("file");
+                        status.push_str(&format!(" ({name}: {error})"));
+                    }
+                    self.model.status = status;
+                    if !summary.imported.is_empty() {
+                        self.selected = 0;
+                    }
+                }
+                Err(error) => self.model.status = error.to_string(),
+            },
             Action::InstallVoice(path) => {
                 if path.as_os_str().is_empty() {
                     self.model.status = "Type the path to a voice folder first".to_owned();
@@ -588,26 +614,31 @@ impl StudioApp {
             count => format!("{count} books on the shelf"),
         };
         screen_header(ui, "Library", &count);
-
-        theme::inset_frame(ui).show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            ui.horizontal(|ui| {
-                let label = ui.label(theme::mono("Add book").color(p.muted).size(12.0));
-                let button_width = 96.0;
-                let input_width = (ui.available_width() - button_width - 22.0).max(140.0);
-                let response = ui
-                    .add(
-                        egui::TextEdit::singleline(&mut self.import_path)
-                            .font(egui::TextStyle::Monospace)
-                            .hint_text("Drop an EPUB or PDF here, or paste its path")
-                            .desired_width(input_width),
-                    )
-                    .labelled_by(label.id);
-                let enter =
-                    response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
-                if ui.add(theme::primary_button(p, "Import")).clicked() || enter {
-                    self.apply(Action::Import(PathBuf::from(self.import_path.trim())));
+        ui.horizontal(|ui| {
+            if ui
+                .add(theme::primary_button(p, "Add book"))
+                .on_hover_text("Open the file explorer for an EPUB or PDF")
+                .clicked()
+            {
+                if let Some(path) = dialogs::pick_book() {
+                    self.apply(Action::Import(path));
                 }
+            }
+            if ui
+                .add(theme::ghost_button(p, "Scan folder"))
+                .on_hover_text("Import every EPUB and PDF in a folder and its subfolders")
+                .clicked()
+            {
+                if let Some(folder) = dialogs::pick_folder("Scan a folder for EPUB and PDF books") {
+                    self.apply(Action::ImportFolder(folder));
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    theme::mono("or drop an EPUB or PDF anywhere")
+                        .color(p.muted)
+                        .size(12.0),
+                );
             });
         });
         ui.add_space(8.0);
@@ -631,7 +662,7 @@ impl StudioApp {
                                 ui.label(theme::display("first audiobook", 34.0).color(p.ink));
                                 ui.add_space(8.0);
                                 ui.label(
-                                    theme::body("Drop an EPUB or PDF anywhere in this window, or paste its path above. The library stays local and the voices work offline.")
+                                    theme::body("Use Add book, scan a folder, or drop an EPUB or PDF anywhere in this window. The library stays local and the voices work offline.")
                                         .color(p.muted),
                                 );
                             },
@@ -644,7 +675,7 @@ impl StudioApp {
                     theme::rule(ui);
                     ui.add_space(8.0);
                     let steps = [
-                        ("01", "Drop a book", "EPUB, PDF, or OCR for scans"),
+                        ("01", "Add a book", "EPUB, PDF, or OCR for scans"),
                         ("02", "Cast a voice", "Piper models stay on this machine"),
                         ("03", "Press & master", "Bundle, M4B, MP3 and waveform"),
                     ];

@@ -13,6 +13,8 @@ aurea-pipeline = { path = "../aurea-pipeline" }
 aurea-tts = { path = "../aurea-tts" }
 aurea-voices = { path = "../aurea-voices" }
 eframe = "0.38"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
+rfd = "0.18"
 
 [dev-dependencies]
 aurea-store = { path = "../aurea-store" }

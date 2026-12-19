@@ -1,3 +1,4 @@
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use aurea_core::{now_rfc3339, Book, CoreError, Id, Voice};
@@ -85,6 +86,78 @@ pub fn import_book_with(
     summary(workspace, &store, book, ImportStatus::Imported)
 }
 
+/// Result of scanning a folder for EPUB and PDF files.
+#[derive(Debug, Clone, Default)]
+pub struct FolderImportSummary {
+    pub scanned: usize,
+    pub imported: Vec<ImportSummary>,
+    pub duplicates: usize,
+    pub failed: Vec<(PathBuf, String)>,
+}
+
+/// Finds every EPUB or PDF under a folder (recursively, skipping hidden
+/// directories), sorted by path.
+pub fn find_book_files(folder: &Path) -> Result<Vec<PathBuf>, CoreError> {
+    let mut files = Vec::new();
+    let mut pending = vec![folder.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        let entries = std::fs::read_dir(&directory).map_err(|error| {
+            CoreError::Io(format!("cannot read {}: {error}", directory.display()))
+        })?;
+        for entry in entries {
+            let entry = entry.map_err(|error| CoreError::Io(error.to_string()))?;
+            let path = entry.path();
+            let file_type = entry
+                .file_type()
+                .map_err(|error| CoreError::Io(error.to_string()))?;
+            if file_type.is_dir() {
+                let hidden = entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| name.starts_with('.'));
+                if !hidden {
+                    pending.push(path);
+                }
+            } else if file_type.is_file() && is_book_file(&path) {
+                files.push(path);
+            }
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
+fn is_book_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(OsStr::to_str)
+        .is_some_and(|extension| {
+            extension.eq_ignore_ascii_case("epub") || extension.eq_ignore_ascii_case("pdf")
+        })
+}
+
+/// Imports every EPUB and PDF found under `folder`. A failed file is
+/// recorded without aborting the rest of the scan.
+pub fn import_folder(
+    workspace: &Workspace,
+    folder: &Path,
+) -> Result<FolderImportSummary, CoreError> {
+    let files = find_book_files(folder)?;
+    let mut result = FolderImportSummary {
+        scanned: files.len(),
+        ..FolderImportSummary::default()
+    };
+    for file in files {
+        match import_book(workspace, &file) {
+            Ok(summary) => match summary.status {
+                ImportStatus::Imported => result.imported.push(summary),
+                ImportStatus::Duplicate => result.duplicates += 1,
+            },
+            Err(error) => result.failed.push((file, error.to_string())),
+        }
+    }
+    Ok(result)
+}
+
 fn summary(
     workspace: &Workspace,
     store: &aurea_store::Store,
@@ -168,6 +241,82 @@ pub fn install_bundled_voices_from(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
+
+    fn write_epub(path: &Path, title: &str) {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        let file = std::fs::File::create(path).unwrap();
+        let mut writer = zip::ZipWriter::new(file);
+        let stored = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        let deflated = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        writer.start_file("mimetype", stored).unwrap();
+        writer.write_all(b"application/epub+zip").unwrap();
+        writer
+            .start_file("META-INF/container.xml", deflated)
+            .unwrap();
+        writer
+            .write_all(
+                br#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#,
+            )
+            .unwrap();
+        writer.start_file("OEBPS/content.opf", deflated).unwrap();
+        writer
+            .write_all(
+                format!(
+                    r#"<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
+<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+<dc:title>{title}</dc:title><dc:creator>Ana</dc:creator><dc:language>es</dc:language>
+</metadata>
+<manifest><item id="c1" href="text/ch1.xhtml" media-type="application/xhtml+xml"/></manifest>
+<spine><itemref idref="c1"/></spine>
+</package>"#
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+        writer.start_file("OEBPS/text/ch1.xhtml", deflated).unwrap();
+        writer
+            .write_all(
+                b"<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>Uno</title></head><body><h1>Uno</h1><p>Primera frase.</p></body></html>",
+            )
+            .unwrap();
+        writer.finish().unwrap();
+    }
+
+    #[test]
+    fn scans_a_folder_recursively_and_reports_results() {
+        let directory = tempfile::tempdir().unwrap();
+        let workspace = Workspace::from_root(directory.path().join("data"));
+        let incoming = directory.path().join("incoming");
+        std::fs::create_dir_all(incoming.join("nested")).unwrap();
+        std::fs::create_dir_all(incoming.join(".hidden")).unwrap();
+        write_epub(&incoming.join("one.epub"), "One");
+        write_epub(&incoming.join("nested/two.EPUB"), "Two");
+        write_epub(&incoming.join(".hidden/skipped.epub"), "Hidden");
+        std::fs::write(incoming.join("notes.txt"), b"ignored").unwrap();
+        std::fs::write(incoming.join("broken.epub"), b"not an epub").unwrap();
+
+        let summary = import_folder(&workspace, &incoming).unwrap();
+        assert_eq!(summary.scanned, 3);
+        assert_eq!(summary.imported.len(), 2);
+        assert_eq!(summary.duplicates, 0);
+        assert_eq!(summary.failed.len(), 1);
+
+        let again = import_folder(&workspace, &incoming).unwrap();
+        assert_eq!(again.scanned, 3);
+        assert!(again.imported.is_empty());
+        assert_eq!(again.duplicates, 2);
+        assert_eq!(again.failed.len(), 1);
+
+        let store = workspace.open_store().unwrap();
+        assert_eq!(store.list_books().unwrap().len(), 2);
+        assert_eq!(find_book_files(&incoming).unwrap().len(), 3);
+    }
 
     fn fake_voice(directory: &Path, id: &str) {
         let voice = directory.join(id);

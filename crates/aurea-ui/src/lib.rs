@@ -6,6 +6,7 @@
 mod app;
 mod convert;
 mod cover;
+mod dialogs;
 mod downloads;
 mod editor;
 mod model;

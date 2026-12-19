@@ -4,7 +4,10 @@
 use std::path::Path;
 
 use aurea_core::{Book, CoreError, Id, Job};
-use aurea_pipeline::{import_book, install_voice, list_voices, ImportSummary, Workspace};
+use aurea_pipeline::{
+    import_book, import_folder, install_voice, list_voices, FolderImportSummary, ImportSummary,
+    Workspace,
+};
 use aurea_tts::VoiceInfo;
 
 /// Everything the library screen renders.
@@ -39,6 +42,13 @@ impl UiModel {
 
     pub fn import(&mut self, path: &Path) -> Result<ImportSummary, CoreError> {
         let summary = import_book(&self.workspace, path)?;
+        self.refresh()?;
+        Ok(summary)
+    }
+
+    /// Imports every EPUB and PDF found under a folder and reloads the library.
+    pub fn import_folder(&mut self, path: &Path) -> Result<FolderImportSummary, CoreError> {
+        let summary = import_folder(&self.workspace, path)?;
         self.refresh()?;
         Ok(summary)
     }
