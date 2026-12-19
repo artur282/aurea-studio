@@ -112,6 +112,7 @@ struct StudioApp {
     voice_index: usize,
     speed: f32,
     convert: Option<ConvertHandle>,
+    convert_book: Option<aurea_core::Id>,
     conversion_reported: bool,
     catalog: Option<VoiceCatalog>,
     catalog_task: Option<TaskHandle>,
@@ -186,6 +187,7 @@ impl StudioApp {
             voice_index,
             speed,
             convert: None,
+            convert_book: None,
             conversion_reported: false,
             export_path,
             export_android: false,
@@ -304,9 +306,10 @@ impl StudioApp {
                 {
                     return;
                 }
+                let converted_book = aurea_core::Id::from(book_id.as_str());
                 let handle = start(
                     self.model.workspace.clone(),
-                    aurea_core::Id::from(book_id),
+                    converted_book.clone(),
                     voice,
                     speed,
                     output_dir,
@@ -316,6 +319,7 @@ impl StudioApp {
                     self.settings.background_volume,
                 );
                 self.convert = Some(handle);
+                self.convert_book = Some(converted_book);
                 self.conversion_reported = false;
             }
             Action::Cancel => {
@@ -510,18 +514,9 @@ impl StudioApp {
                 }
             }
             Some(Ok(TaskOutcome::UpdateChecked(info))) => {
-                self.model.status = if info.available {
-                    format!(
-                        "Aurea Studio {} is available (running {})",
-                        info.latest, info.current
-                    )
-                } else {
-                    format!("Aurea Studio {} is up to date", info.current)
-                };
                 self.update_info = Some(info);
             }
             Some(Ok(TaskOutcome::UpdateInstalled { version })) => {
-                self.model.status = format!("Updated to {version}; restart Aurea Studio to use it");
                 self.update_installed = Some(version);
                 self.update_info = None;
             }
@@ -567,87 +562,24 @@ impl StudioApp {
                     self.apply(Action::Refresh);
                 }
                 ui.add_space(4.0);
-                ui.label(theme::mono("Local").color(p.muted))
-                    .on_hover_text("Library, voices and renders stay on this machine");
-            });
-        });
-    }
-
-    fn footer(&mut self, ui: &mut egui::Ui) {
-        let p = theme::current(ui);
-        let state = self
-            .convert
-            .as_ref()
-            .map(|handle| handle.snapshot())
-            .filter(|state| state.running || state.outcome.is_some());
-        ui.horizontal(|ui| {
-            if let Some(state) = state {
-                if state.running {
-                    theme::state_dot(ui, p.accent);
-                    ui.label(theme::mono("Pressing").color(p.inverse_ink));
-                    theme::segmented_meter(ui, state.fraction, 220.0, 24, p.accent, p.outline);
-                    ui.label(
-                        theme::mono(format!("{:>3}%", (state.fraction * 100.0).round()))
-                            .color(p.inverse_ink)
-                            .size(12.0),
-                    );
-                    if ui.add(theme::ghost_button(p, "Cancel")).clicked() {
-                        self.apply(Action::Cancel);
-                    }
-                    ui.label(
-                        theme::mono(state.message.clone())
-                            .color(p.inverse_muted)
-                            .size(12.0),
-                    );
-                } else if let Some(outcome) = &state.outcome {
-                    match outcome {
-                        Ok(outcome) => {
-                            theme::state_dot(ui, p.inverse_ink);
-                            ui.label(
-                                theme::mono(format!(
-                                    "Done · {} chapters · {:.1} min",
-                                    outcome.chapters,
-                                    outcome.duration_ms as f64 / 60_000.0
-                                ))
-                                .color(p.inverse_ink),
-                            );
-                            if ui.add(theme::ghost_button(p, "Open folder")).clicked() {
-                                self.apply(Action::OpenOutput(outcome.output_dir.clone()));
-                            }
-                        }
-                        Err(message) => {
-                            theme::state_dot(ui, p.accent);
-                            ui.label(theme::mono(message.clone()).color(p.inverse_ink).size(12.0));
-                        }
-                    }
-                    ui.label(
-                        theme::mono(state.message.clone())
-                            .color(p.inverse_muted)
-                            .size(12.0),
-                    );
+                let status = self.model.status.trim().to_owned();
+                if status.is_empty() {
+                    ui.label(theme::mono("Local").color(p.muted))
+                        .on_hover_text("Library, voices and renders stay on this machine");
+                } else {
+                    let has_error = status.to_lowercase().contains("error")
+                        || status.to_lowercase().contains("cannot");
+                    ui.add(
+                        egui::Label::new(
+                            theme::mono(status.clone())
+                                .color(if has_error { p.accent_ink } else { p.muted })
+                                .size(12.0),
+                        )
+                        .truncate(),
+                    )
+                    .on_hover_text(status);
                 }
-            } else {
-                let has_error = self.model.status.to_lowercase().contains("error")
-                    || self.model.status.to_lowercase().contains("cannot");
-                theme::state_dot(ui, if has_error { p.accent } else { p.inverse_ink });
-                let status = if self.model.status.trim().is_empty() {
-                    "Ready · local library"
-                } else {
-                    self.model.status.as_str()
-                };
-                ui.label(theme::mono(status).color(if has_error {
-                    p.accent
-                } else {
-                    p.inverse_ink
-                }));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        theme::mono(format!("Aurea Studio {}", env!("CARGO_PKG_VERSION")))
-                            .color(p.inverse_muted)
-                            .size(12.0),
-                    );
-                });
-            }
+            });
         });
     }
 
@@ -830,6 +762,12 @@ impl StudioApp {
             .catalog_task
             .as_ref()
             .is_some_and(|handle| handle.snapshot().running);
+        let convert_state = self
+            .convert
+            .as_ref()
+            .map(|handle| handle.snapshot())
+            .filter(|state| state.running || state.outcome.is_some())
+            .filter(|_| self.convert_book.as_ref() == Some(&book.id));
         let has_bundle = self.model.jobs.iter().any(|job| {
             job.book_id == book.id
                 && job.status == aurea_core::JobStatus::Completed
@@ -1031,6 +969,69 @@ impl StudioApp {
                         }
                     });
                 });
+                if let Some(state) = &convert_state {
+                    ui.add_space(6.0);
+                    if state.running {
+                        ui.horizontal(|ui| {
+                            theme::state_dot(ui, p.accent);
+                            ui.label(
+                                theme::mono(format!("{:>3}%", (state.fraction * 100.0).round()))
+                                    .color(p.ink)
+                                    .size(12.0),
+                            );
+                            theme::segmented_meter(
+                                ui,
+                                state.fraction,
+                                170.0,
+                                18,
+                                p.accent,
+                                p.outline,
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui.add(theme::ghost_button(p, "Cancel")).clicked() {
+                                        self.apply(Action::Cancel);
+                                    }
+                                },
+                            );
+                        });
+                        ui.add(
+                            egui::Label::new(
+                                theme::mono(state.message.clone()).color(p.muted).size(12.0),
+                            )
+                            .truncate(),
+                        );
+                    } else if let Some(outcome) = &state.outcome {
+                        match outcome {
+                            Ok(outcome) => {
+                                ui.horizontal(|ui| {
+                                    theme::state_dot(ui, p.success);
+                                    ui.label(
+                                        theme::mono(format!(
+                                            "Done · {} chapters · {:.1} min",
+                                            outcome.chapters,
+                                            outcome.duration_ms as f64 / 60_000.0
+                                        ))
+                                        .color(p.ink)
+                                        .size(12.0),
+                                    );
+                                    if ui.add(theme::ghost_button(p, "Open folder")).clicked() {
+                                        self.apply(Action::OpenOutput(outcome.output_dir.clone()));
+                                    }
+                                });
+                            }
+                            Err(message) => {
+                                ui.horizontal(|ui| {
+                                    theme::state_dot(ui, p.accent);
+                                    ui.label(
+                                        theme::mono(message.clone()).color(p.accent_ink).size(12.0),
+                                    );
+                                });
+                            }
+                        }
+                    }
+                }
             }
         });
         ui.add_space(8.0);
@@ -2102,15 +2103,6 @@ impl StudioApp {
             )
             .show(ui, |ui| {
                 self.header(ui);
-            });
-        egui::Panel::bottom("aurea-footer")
-            .frame(
-                egui::Frame::new()
-                    .fill(p.inverse_bg)
-                    .inner_margin(egui::Margin::symmetric(24, 8)),
-            )
-            .show(ui, |ui| {
-                self.footer(ui);
             });
         egui::CentralPanel::default()
             .frame(theme::page_frame(p))
