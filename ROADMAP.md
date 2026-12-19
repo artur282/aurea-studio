@@ -45,6 +45,7 @@
 - [x] Post-v1: fix folder-scan crash on EPUBs with multibyte words before punctuation and catch per-book import panics so a bad file is reported as failed instead of closing the app (issue #43).
 - [x] Post-v1: desktop UI localized into the 10 most spoken languages with system locale detection and bundled Noto fallback fonts (issue #44; ADR 0029).
 - [x] Post-v1: three additional interface styles (Reading Room, Tape Deck, Blueprint) and five selectable color palettes with live preview in Settings > Appearance (issue #45; ADR 0030).
+- [x] Post-v1: fix Restart now after an in-place Linux self-update when the running executable has been replaced and reported as deleted (issue #46).
 
 ## Next
 

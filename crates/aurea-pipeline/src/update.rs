@@ -55,6 +55,39 @@ pub fn current_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
+/// Path to the running executable, recovering the real file when an in-place
+/// update has replaced it. Linux reports a replaced running executable as
+/// `<path> (deleted)`, which cannot be spawned for a restart.
+pub fn current_executable() -> Result<PathBuf, CoreError> {
+    let executable = std::env::current_exe()
+        .map_err(|error| CoreError::Io(format!("cannot locate the running executable: {error}")))?;
+    Ok(recover_replaced_executable(executable))
+}
+
+#[cfg(target_os = "linux")]
+fn recover_replaced_executable(path: PathBuf) -> PathBuf {
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+    const DELETED: &[u8] = b" (deleted)";
+    let bytes = path.as_os_str().as_bytes();
+    let Some(stripped) = bytes.strip_suffix(DELETED) else {
+        return path;
+    };
+    if path.exists() {
+        return path;
+    }
+    let candidate = PathBuf::from(std::ffi::OsString::from_vec(stripped.to_vec()));
+    if candidate.exists() {
+        candidate
+    } else {
+        path
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn recover_replaced_executable(path: PathBuf) -> PathBuf {
+    path
+}
+
 /// Checks the latest published release without downloading it.
 pub fn check() -> Result<UpdateInfo, CoreError> {
     let endpoint =
@@ -255,9 +288,7 @@ pub fn install(
                 })?;
             replace_binary(&archive, &target)?;
         } else if asset.name.ends_with(".tar.gz") || asset.name.ends_with(".zip") {
-            let target = std::env::current_exe().map_err(|error| {
-                CoreError::Io(format!("cannot locate the running executable: {error}"))
-            })?;
+            let target = current_executable()?;
             install_archive_file(&asset.name, &archive, &target)?;
         } else if asset.name.ends_with(".dmg") {
             install_dmg(&archive, &temporary.join("mount"))?;
@@ -525,9 +556,7 @@ fn install_dmg(dmg: &Path, mount: &Path) -> Result<(), CoreError> {
     }
     let result = (|| -> Result<(), CoreError> {
         let app = find_app_bundle(mount)?;
-        let current = std::env::current_exe().map_err(|error| {
-            CoreError::Io(format!("cannot locate the running executable: {error}"))
-        })?;
+        let current = current_executable()?;
         let current_app = current
             .ancestors()
             .find(|path| {
@@ -616,6 +645,19 @@ mod tests {
             url: format!("https://example.invalid/{name}"),
             size: 10,
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn recovers_replaced_linux_executable_path() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("aurea-studio");
+        fs::write(&target, b"new binary").unwrap();
+        let reported = PathBuf::from(format!("{} (deleted)", target.display()));
+        assert_eq!(recover_replaced_executable(reported), target);
+        assert_eq!(recover_replaced_executable(target.clone()), target);
+        let missing = directory.path().join("gone");
+        assert_eq!(recover_replaced_executable(missing.clone()), missing);
     }
 
     #[test]

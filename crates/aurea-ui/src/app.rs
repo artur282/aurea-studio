@@ -5,7 +5,7 @@ use eframe::egui;
 use eframe::egui::Stroke;
 
 use aurea_core::{Book, CoreError};
-use aurea_pipeline::update::UpdateInfo;
+use aurea_pipeline::update::{current_executable, UpdateInfo};
 use aurea_pipeline::waveform::Waveform;
 use aurea_pipeline::{ColorPalette, Language, Settings, Theme, UiStyle, Workspace};
 use aurea_tts::VoiceInfo;
@@ -1984,7 +1984,7 @@ impl StudioApp {
                             let executable = std::env::var_os("APPIMAGE")
                                 .filter(|value| !value.is_empty())
                                 .map(PathBuf::from)
-                                .or_else(|| std::env::current_exe().ok());
+                                .or_else(|| current_executable().ok());
                             match executable {
                                 Some(executable) => match std::process::Command::new(executable)
                                     .arg("--data-dir")
