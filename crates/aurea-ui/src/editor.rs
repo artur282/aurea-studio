@@ -9,9 +9,10 @@
 use std::collections::HashMap;
 
 use aurea_core::{Book, CoreError, Id, Pronunciation};
-use aurea_pipeline::Workspace;
+use aurea_pipeline::{Language, Workspace};
 use eframe::egui;
 
+use crate::i18n::{t, tf};
 use crate::theme;
 
 struct ChapterRow {
@@ -60,9 +61,14 @@ pub struct ChapterEditor {
     pronounce_replacement: String,
     pane: Option<EditorPane>,
     status: String,
+    lang: Language,
 }
 
 impl ChapterEditor {
+    pub fn set_language(&mut self, lang: Language) {
+        self.lang = lang;
+    }
+
     /// Book currently loaded in the editor.
     pub fn book_id(&self) -> Option<&Id> {
         self.book_id.as_ref()
@@ -142,17 +148,18 @@ impl ChapterEditor {
     }
 
     fn save(&mut self, workspace: &Workspace, book: &Book) -> Result<(), CoreError> {
+        let lang = self.lang;
         if self.chapters.is_empty() {
             return Ok(());
         }
         if self.title.trim().is_empty() {
             return Err(CoreError::InvalidInput(
-                "a chapter title cannot be empty".to_owned(),
+                t!(lang, "a chapter title cannot be empty").to_owned(),
             ));
         }
         if self.drafts.iter().any(|draft| draft.text.trim().is_empty()) {
             return Err(CoreError::InvalidInput(
-                "a sentence cannot be empty".to_owned(),
+                t!(lang, "a sentence cannot be empty").to_owned(),
             ));
         }
         let chapter_id = self.chapters[self.selected].id.clone();
@@ -167,11 +174,12 @@ impl ChapterEditor {
         store.set_dialogue_voice(&book.id, self.dialogue_voice.as_deref())?;
         drop(store);
         self.reload(workspace, book)?;
-        self.status = "Saved. Re-render to update the audio.".to_owned();
+        self.status = t!(lang, "Saved. Re-render to update the audio.").to_owned();
         Ok(())
     }
 
     fn restore(&mut self, workspace: &Workspace, book: &Book) -> Result<(), CoreError> {
+        let lang = self.lang;
         if self.chapters.is_empty() {
             return Ok(());
         }
@@ -180,7 +188,7 @@ impl ChapterEditor {
         store.restore_chapter_text(&chapter_id)?;
         drop(store);
         self.reload(workspace, book)?;
-        self.status = "Restored from the imported source.".to_owned();
+        self.status = t!(lang, "Restored from the imported source.").to_owned();
         Ok(())
     }
 
@@ -194,10 +202,11 @@ impl ChapterEditor {
         if self.chapters.is_empty() {
             return Ok(());
         }
+        let lang = self.lang;
         let target = self.selected as i32 + direction;
         if target < 0 || target >= self.chapters.len() as i32 {
             return Err(CoreError::InvalidInput(
-                "the chapter cannot move further in that direction".to_owned(),
+                t!(lang, "the chapter cannot move further in that direction").to_owned(),
             ));
         }
         let target = target as usize;
@@ -212,11 +221,12 @@ impl ChapterEditor {
         drop(store);
         self.selected = target;
         self.reload(workspace, book)?;
-        self.status = "Chapter moved.".to_owned();
+        self.status = t!(lang, "Chapter moved.").to_owned();
         Ok(())
     }
 
     fn merge_next(&mut self, workspace: &Workspace, book: &Book) -> Result<(), CoreError> {
+        let lang = self.lang;
         self.save(workspace, book)?;
         if self.chapters.is_empty() {
             return Ok(());
@@ -227,7 +237,7 @@ impl ChapterEditor {
         drop(store);
         self.reload(workspace, book)?;
         self.selected = self.selected.min(self.chapters.len().saturating_sub(1));
-        self.status = "Merged with the next chapter.".to_owned();
+        self.status = t!(lang, "Merged with the next chapter.").to_owned();
         Ok(())
     }
 
@@ -237,21 +247,23 @@ impl ChapterEditor {
         book: &Book,
         sentence_position: usize,
     ) -> Result<(), CoreError> {
+        let lang = self.lang;
         self.save(workspace, book)?;
         if self.chapters.is_empty() {
             return Ok(());
         }
         let chapter_id = self.chapters[self.selected].id.clone();
-        let title = format!("{} (cont.)", self.title.trim());
+        let title = tf!(lang, "{} (cont.)", self.title.trim());
         let mut store = workspace.open_store_writable()?;
         store.split_chapter(&chapter_id, sentence_position as u32, &title)?;
         drop(store);
         self.reload(workspace, book)?;
-        self.status = "Chapter split.".to_owned();
+        self.status = t!(lang, "Chapter split.").to_owned();
         Ok(())
     }
 
     fn add_pronunciation(&mut self, workspace: &Workspace, book: &Book) -> Result<(), CoreError> {
+        let lang = self.lang;
         let mut store = workspace.open_store_writable()?;
         let entry = store.set_pronunciation(
             &book.id,
@@ -262,9 +274,11 @@ impl ChapterEditor {
         self.pronounce_pattern.clear();
         self.pronounce_replacement.clear();
         self.reload(workspace, book)?;
-        self.status = format!(
+        self.status = tf!(
+            lang,
             "Saved pronunciation: {} -> {}",
-            entry.pattern, entry.replacement
+            entry.pattern,
+            entry.replacement
         );
         Ok(())
     }
@@ -275,11 +289,12 @@ impl ChapterEditor {
         book: &Book,
         pattern: &str,
     ) -> Result<(), CoreError> {
+        let lang = self.lang;
         let mut store = workspace.open_store_writable()?;
         store.remove_pronunciation(&book.id, pattern)?;
         drop(store);
         self.reload(workspace, book)?;
-        self.status = format!("Removed pronunciation: {pattern}");
+        self.status = tf!(lang, "Removed pronunciation: {}", pattern);
         Ok(())
     }
 
@@ -289,7 +304,9 @@ impl ChapterEditor {
         ui: &mut egui::Ui,
         workspace: &Workspace,
         book: &Book,
+        lang: Language,
     ) -> Option<EditorEvent> {
+        self.lang = lang;
         if self.book_id.as_ref() != Some(&book.id) {
             self.open(workspace, book);
         }
@@ -326,7 +343,7 @@ impl ChapterEditor {
                             ui.set_min_width(174.0);
                             ui.set_min_height((body_height - 22.0).max(140.0));
                             ui.horizontal(|ui| {
-                                ui.label(theme::display("Folios", 18.0).color(p.ink));
+                                ui.label(theme::display(t!(lang, "Folios"), 18.0).color(p.ink));
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
@@ -387,30 +404,37 @@ impl ChapterEditor {
 
                 ui.horizontal(|ui| {
                     ui.label(
-                        theme::display(format!("Chapter {:02}", chapters[selected].0 + 1), 26.0)
+                        theme::display(
+                            tf!(
+                                lang,
+                                "Chapter {}",
+                                format!("{:02}", chapters[selected].0 + 1)
+                            ),
+                            26.0,
+                        )
                             .color(p.ink),
                     );
                     if chapters[selected].2 {
-                        ui.label(theme::mono("Edited").color(p.accent_ink).size(12.0));
+                        ui.label(theme::mono(t!(lang, "Edited")).color(p.accent_ink).size(12.0));
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
-                            .add(theme::primary_button(p, "Save & re-render"))
-                            .on_hover_text("Save and synthesize the changed chapters again")
+                            .add(theme::primary_button(p, t!(lang, "Save & re-render")))
+                            .on_hover_text(t!(lang, "Save and synthesize the changed chapters again"))
                             .clicked()
                         {
                             save = true;
                             reconvert = true;
                         }
-                        if ui.add(theme::ghost_button(p, "Save")).clicked() {
+                        if ui.add(theme::ghost_button(p, t!(lang, "Save"))).clicked() {
                             save = true;
                         }
                         if ui
                             .add_enabled(
                                 chapters[selected].2,
-                                theme::ghost_button(p, "Restore chapter"),
+                                theme::ghost_button(p, t!(lang, "Restore chapter")),
                             )
-                            .on_hover_text("Restore this chapter from the imported source")
+                            .on_hover_text(t!(lang, "Restore this chapter from the imported source"))
                             .clicked()
                         {
                             restore = true;
@@ -421,7 +445,7 @@ impl ChapterEditor {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     if ui
-                        .add_enabled(selected > 0, theme::quiet_button(p, "Up"))
+                        .add_enabled(selected > 0, theme::quiet_button(p, t!(lang, "Up")))
                         .clicked()
                     {
                         move_up = true;
@@ -429,7 +453,7 @@ impl ChapterEditor {
                     if ui
                         .add_enabled(
                             selected + 1 < chapters.len(),
-                            theme::quiet_button(p, "Down"),
+                            theme::quiet_button(p, t!(lang, "Down")),
                         )
                         .clicked()
                     {
@@ -438,7 +462,7 @@ impl ChapterEditor {
                     if ui
                         .add_enabled(
                             selected + 1 < chapters.len(),
-                            theme::quiet_button(p, "Merge next"),
+                            theme::quiet_button(p, t!(lang, "Merge next")),
                         )
                         .clicked()
                     {
@@ -449,7 +473,7 @@ impl ChapterEditor {
                             .add(theme::section_tab(
                                 p,
                                 pane == EditorPane::Pronounce,
-                                format!("Pronunciation ({})", self.pronunciations.len()),
+                                tf!(lang, "Pronunciation ({})", self.pronunciations.len()),
                             ))
                             .clicked()
                         {
@@ -459,14 +483,14 @@ impl ChapterEditor {
                             .add(theme::section_tab(
                                 p,
                                 pane == EditorPane::Diff,
-                                "Changes",
+                                t!(lang, "Changes"),
                             ))
                             .clicked()
                         {
                             switch_pane = Some(EditorPane::Diff);
                         }
                         if ui
-                            .add(theme::section_tab(p, pane == EditorPane::Text, "Text"))
+                            .add(theme::section_tab(p, pane == EditorPane::Text, t!(lang, "Text")))
                             .clicked()
                         {
                             switch_pane = Some(EditorPane::Text);
@@ -484,10 +508,10 @@ impl ChapterEditor {
                             .show(ui, |ui| {
                                 ui.set_min_width(ui.available_width());
                                 let title_label =
-                                    ui.label(theme::mono("Chapter title").color(p.muted).size(12.0));
+                                    ui.label(theme::mono(t!(lang, "Chapter title")).color(p.muted).size(12.0));
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.title)
-                                        .hint_text("Chapter title")
+                                        .hint_text(t!(lang, "Chapter title"))
                                         .desired_width(f32::INFINITY),
                                 )
                                 .labelled_by(title_label.id);
@@ -500,12 +524,13 @@ impl ChapterEditor {
                                             egui::Layout::left_to_right(egui::Align::Center),
                                             |ui| {
                                                 let chapter_label = ui.label(
-                                                    theme::mono("Chapter voice")
+                                                    theme::mono(t!(lang, "Chapter voice"))
                                                         .color(p.muted)
                                                         .size(12.0),
                                                 );
                                                 let chapter_combo = voice_combo(
                                                     ui,
+                                                    lang,
                                                     "chapter-voice",
                                                     &mut self.chapters[selected].voice,
                                                     &voices,
@@ -518,12 +543,13 @@ impl ChapterEditor {
                                             egui::Layout::left_to_right(egui::Align::Center),
                                             |ui| {
                                                 let dialogue_label = ui.label(
-                                                    theme::mono("Dialogue voice")
+                                                    theme::mono(t!(lang, "Dialogue voice"))
                                                         .color(p.muted)
                                                         .size(12.0),
                                                 );
                                                 let dialogue_combo = voice_combo(
                                                     ui,
+                                                    lang,
                                                     "dialogue-voice",
                                                     &mut self.dialogue_voice,
                                                     &voices,
@@ -565,7 +591,7 @@ impl ChapterEditor {
                                                         p.accent,
                                                     );
                                                     ui.label(
-                                                        theme::mono("Edited")
+                                                        theme::mono(t!(lang, "Edited"))
                                                             .color(p.accent_ink)
                                                             .size(12.0),
                                                     );
@@ -574,6 +600,7 @@ impl ChapterEditor {
                                                 }
                                                 let mut sentence_combo = voice_combo(
                                                     ui,
+                                                    lang,
                                                     ("sentence-voice", position),
                                                     &mut draft.voice,
                                                     &voices,
@@ -581,7 +608,8 @@ impl ChapterEditor {
                                                 if let Some(id) = number_id {
                                                     sentence_combo = sentence_combo.labelled_by(id);
                                                 }
-                                                let _ = sentence_combo.on_hover_text(format!(
+                                                let _ = sentence_combo.on_hover_text(tf!(
+                                                    lang,
                                                     "Voice for sentence {}",
                                                     position + 1
                                                 ));
@@ -594,10 +622,10 @@ impl ChapterEditor {
                                                             && ui
                                                                 .add(theme::quiet_button(
                                                                     p,
-                                                                    "Split here",
+                                                                    t!(lang, "Split here"),
                                                                 ))
                                                                 .on_hover_text(
-                                                                    "Start a new chapter at this sentence",
+                                                                    t!(lang, "Start a new chapter at this sentence"),
                                                                 )
                                                                 .clicked()
                                                         {
@@ -610,7 +638,7 @@ impl ChapterEditor {
                                                 if original != &draft.text {
                                                     ui.add_space(1.0);
                                                     ui.label(
-                                                        theme::mono(format!("Was: {original}"))
+                                                        theme::mono(tf!(lang, "Was: {}", original))
                                                             .color(p.muted)
                                                             .size(12.0)
                                                             .strikethrough(),
@@ -649,7 +677,7 @@ impl ChapterEditor {
                                             if original != &self.title {
                                                 any = true;
                                                 ui.label(
-                                                    theme::mono("Title")
+                                                    theme::mono(t!(lang, "Title"))
                                                         .color(p.muted)
                                                         .size(12.0),
                                                 );
@@ -674,9 +702,10 @@ impl ChapterEditor {
                                                 }
                                                 any = true;
                                                 ui.label(
-                                                    theme::mono(format!(
-                                                        "Sentence {:02}",
-                                                        position + 1
+                                                    theme::mono(tf!(
+                                                        lang,
+                                                        "Sentence {}",
+                                                        format!("{:02}", position + 1)
                                                     ))
                                                     .color(p.muted)
                                                     .size(12.0),
@@ -697,7 +726,7 @@ impl ChapterEditor {
                                         if !any {
                                             ui.label(
                                                 theme::body(
-                                                    "No saved changes from the imported source.",
+                                                    t!(lang, "No saved changes from the imported source."),
                                                 )
                                                 .color(p.muted),
                                             );
@@ -714,7 +743,7 @@ impl ChapterEditor {
                                 ui.set_min_width(ui.available_width());
                                 ui.label(
                                     theme::body(
-                                        "Rewrite words only for synthesis. Visible text and marks stay unchanged.",
+                                        t!(lang, "Rewrite words only for synthesis. Visible text and marks stay unchanged."),
                                     )
                                     .color(p.muted)
                                     .size(13.0),
@@ -724,7 +753,7 @@ impl ChapterEditor {
                                     ui.set_min_width(ui.available_width());
                                     ui.horizontal(|ui| {
                                         let pattern_label = ui.label(
-                                            theme::mono("Written")
+                                            theme::mono(t!(lang, "Written"))
                                                 .color(p.muted)
                                                 .size(12.0),
                                         );
@@ -737,7 +766,7 @@ impl ChapterEditor {
                                         )
                                         .labelled_by(pattern_label.id);
                                         let spoken_label = ui.label(
-                                            theme::mono("Spoken")
+                                            theme::mono(t!(lang, "Spoken"))
                                                 .color(p.muted)
                                                 .size(12.0),
                                         );
@@ -756,7 +785,7 @@ impl ChapterEditor {
                                                         .pronounce_replacement
                                                         .trim()
                                                         .is_empty(),
-                                                theme::primary_button(p, "Add"),
+                                                theme::primary_button(p, t!(lang, "Add")),
                                             )
                                             .clicked()
                                         {
@@ -773,7 +802,7 @@ impl ChapterEditor {
                                         if self.pronunciations.is_empty() {
                                             ui.label(
                                                 theme::body(
-                                                    "No pronunciation entries for this book.",
+                                                    t!(lang, "No pronunciation entries for this book."),
                                                 )
                                                 .color(p.muted),
                                             );
@@ -803,7 +832,7 @@ impl ChapterEditor {
                                                     |ui| {
                                                         if ui
                                                             .add(theme::quiet_button(
-                                                                p, "Remove",
+                                                                p, t!(lang, "Remove"),
                                                             ))
                                                             .clicked()
                                                         {
@@ -893,16 +922,20 @@ impl ChapterEditor {
 
 fn voice_combo(
     ui: &mut egui::Ui,
+    lang: Language,
     id: impl std::hash::Hash + std::fmt::Debug,
     selected: &mut Option<String>,
     voices: &[String],
 ) -> egui::Response {
-    let label = selected.as_deref().unwrap_or("Default voice").to_owned();
+    let label = selected
+        .as_deref()
+        .unwrap_or(t!(lang, "Default voice"))
+        .to_owned();
     let combo = egui::ComboBox::from_id_salt(id)
         .width(178.0)
         .selected_text(theme::mono(label).color(theme::current(ui).ink))
         .show_ui(ui, |ui| {
-            ui.selectable_value(selected, None, "Default voice");
+            ui.selectable_value(selected, None, t!(lang, "Default voice"));
             for voice in voices {
                 ui.selectable_value(selected, Some(voice.clone()), voice);
             }

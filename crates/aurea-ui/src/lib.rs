@@ -9,6 +9,7 @@ mod cover;
 mod dialogs;
 mod downloads;
 mod editor;
+mod i18n;
 mod model;
 pub mod theme;
 

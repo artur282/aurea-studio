@@ -8,8 +8,10 @@
 use std::path::Path;
 
 use aurea_core::Book;
+use aurea_pipeline::Language;
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, Response, Sense, Stroke, Vec2};
 
+use crate::i18n::t;
 use crate::theme;
 
 const INK: Color32 = Color32::from_rgb(0x0D, 0x15, 0x20);
@@ -181,6 +183,7 @@ fn paint_cover(
     index: usize,
     selected: bool,
     offset: Option<Color32>,
+    lang: Language,
 ) {
     if let Some(path) = book.cover_path.as_deref() {
         if let Some(texture) = cover_texture(painter.ctx(), path) {
@@ -328,7 +331,7 @@ fn paint_cover(
         .author
         .as_deref()
         .filter(|author| !author.trim().is_empty())
-        .unwrap_or("Unknown author");
+        .unwrap_or(t!(lang, "Unknown author"));
     let author_size = if face.width() > 140.0 { 12.0 } else { 8.5 };
     let author_font = FontId::new(author_size, theme::italic_family());
     let max_chars = if face.width() > 140.0 { 28 } else { 19 };
@@ -364,6 +367,7 @@ pub fn book_cover(
     index: usize,
     size: Vec2,
     selected: bool,
+    lang: Language,
 ) -> Response {
     let extra = if selected { 3.0 } else { 0.0 };
     let (rect, response) = ui.allocate_exact_size(size + Vec2::splat(extra), Sense::click());
@@ -371,7 +375,7 @@ pub fn book_cover(
     let p = theme::current(ui);
     let style = style_for(seed_for(book));
     let offset = selected.then(|| offset_for(style, p));
-    paint_cover(ui.painter(), face, book, index, selected, offset);
+    paint_cover(ui.painter(), face, book, index, selected, offset, lang);
     if !selected && response.hovered() {
         ui.painter().rect_stroke(
             face.expand(1.5),
@@ -393,13 +397,19 @@ pub fn book_cover(
 }
 
 /// Draws a non-interactive jacket for the production docket.
-pub fn book_jacket(ui: &mut egui::Ui, book: &Book, index: usize, size: Vec2) -> Response {
+pub fn book_jacket(
+    ui: &mut egui::Ui,
+    book: &Book,
+    index: usize,
+    size: Vec2,
+    lang: Language,
+) -> Response {
     let extra = 4.0;
     let (rect, response) = ui.allocate_exact_size(size + Vec2::splat(extra), Sense::hover());
     let face = Rect::from_min_size(rect.min, size);
     let p = theme::current(ui);
     let offset = Some(offset_for(style_for(seed_for(book)), p));
-    paint_cover(ui.painter(), face, book, index, true, offset);
+    paint_cover(ui.painter(), face, book, index, true, offset, lang);
     response
 }
 

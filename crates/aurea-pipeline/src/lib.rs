@@ -20,7 +20,7 @@ pub use services::{
     install_bundled_voices_from, install_voice, list_voices, record_voice, FolderImportSummary,
     ImportStatus, ImportSummary,
 };
-pub use settings::{Settings, Theme};
+pub use settings::{Language, Settings, Theme};
 pub use workspace::Workspace;
 
 use std::collections::{HashMap, VecDeque};

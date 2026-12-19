@@ -30,6 +30,89 @@ impl Theme {
     }
 }
 
+/// Interface language. `System` follows the process locale and falls back to English.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, Hash)]
+#[serde(rename_all = "kebab-case")]
+pub enum Language {
+    #[default]
+    System,
+    En,
+    Es,
+    Zh,
+    Hi,
+    Fr,
+    Ar,
+    Bn,
+    Ru,
+    Pt,
+    Ur,
+}
+
+impl Language {
+    /// The ten supported interface languages in speaker-count order.
+    pub const ALL: [Self; 10] = [
+        Self::En,
+        Self::Zh,
+        Self::Hi,
+        Self::Es,
+        Self::Fr,
+        Self::Ar,
+        Self::Bn,
+        Self::Ru,
+        Self::Pt,
+        Self::Ur,
+    ];
+
+    /// Resolves `System` from `LC_ALL`, `LC_MESSAGES` or `LANG`, falling back to English.
+    pub fn resolved(self) -> Self {
+        match self {
+            Self::System => {
+                let tag = ["LC_ALL", "LC_MESSAGES", "LANG"]
+                    .into_iter()
+                    .find_map(|name| std::env::var(name).ok().filter(|value| !value.is_empty()))
+                    .unwrap_or_default();
+                Self::from_locale(&tag)
+            }
+            other => other,
+        }
+    }
+
+    /// Maps a POSIX or BCP 47 locale tag such as `es_VE.UTF-8` to a supported language.
+    pub fn from_locale(tag: &str) -> Self {
+        let tag = tag.trim().to_ascii_lowercase();
+        let primary = tag.split(['_', '-', '.', '@']).next().unwrap_or_default();
+        match primary {
+            "es" => Self::Es,
+            "zh" => Self::Zh,
+            "hi" => Self::Hi,
+            "fr" => Self::Fr,
+            "ar" => Self::Ar,
+            "bn" => Self::Bn,
+            "ru" => Self::Ru,
+            "pt" => Self::Pt,
+            "ur" => Self::Ur,
+            _ => Self::En,
+        }
+    }
+
+    /// Native name shown in the language selector.
+    pub fn native_name(self) -> &'static str {
+        match self {
+            Self::System => "System",
+            Self::En => "English",
+            Self::Es => "Español",
+            Self::Zh => "中文",
+            Self::Hi => "हिन्दी",
+            Self::Fr => "Français",
+            Self::Ar => "العربية",
+            Self::Bn => "বাংলা",
+            Self::Ru => "Русский",
+            Self::Pt => "Português",
+            Self::Ur => "اردو",
+        }
+    }
+}
+
 /// Everything the desktop shell persists between sessions.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -49,6 +132,8 @@ pub struct Settings {
     /// Background gain relative to speech, 0.0..=1.0.
     pub background_volume: f32,
     pub theme: Theme,
+    /// Interface language; `System` follows the desktop locale.
+    pub language: Language,
 }
 
 impl Default for Settings {
@@ -62,6 +147,7 @@ impl Default for Settings {
             background_audio: None,
             background_volume: crate::DEFAULT_BACKGROUND_VOLUME,
             theme: Theme::System,
+            language: Language::System,
         }
     }
 }
@@ -136,6 +222,7 @@ mod tests {
         let settings = Settings::load(&store).unwrap();
         assert_eq!(settings, Settings::default());
         assert_eq!(settings.theme, Theme::System);
+        assert_eq!(settings.language, Language::System);
         assert_eq!(settings.default_speed, 1.0);
     }
 
@@ -151,6 +238,7 @@ mod tests {
             background_audio: Some(PathBuf::from("/tmp/rain.ogg")),
             background_volume: 0.2,
             theme: Theme::Dark,
+            language: Language::Es,
         };
         settings.save(&mut store).unwrap();
         let loaded = Settings::load(&store).unwrap();
@@ -187,6 +275,23 @@ mod tests {
         loaded.save(&mut store).unwrap();
         let saved = store.get_setting(SETTINGS_KEY).unwrap().unwrap();
         assert!(!saved.contains("font_scale"));
+    }
+
+    #[test]
+    fn resolves_supported_locales_and_falls_back_to_english() {
+        assert_eq!(Language::from_locale("es_VE.UTF-8"), Language::Es);
+        assert_eq!(Language::from_locale("pt-BR"), Language::Pt);
+        assert_eq!(Language::from_locale("zh_CN.UTF-8"), Language::Zh);
+        assert_eq!(Language::from_locale("hi_IN"), Language::Hi);
+        assert_eq!(Language::from_locale("fr_FR"), Language::Fr);
+        assert_eq!(Language::from_locale("ar_EG.UTF-8"), Language::Ar);
+        assert_eq!(Language::from_locale("bn_BD"), Language::Bn);
+        assert_eq!(Language::from_locale("ru_RU"), Language::Ru);
+        assert_eq!(Language::from_locale("ur_PK"), Language::Ur);
+        assert_eq!(Language::from_locale("C"), Language::En);
+        assert_eq!(Language::from_locale("en_US.UTF-8"), Language::En);
+        assert_eq!(Language::from_locale(""), Language::En);
+        assert_eq!(Language::Es.resolved(), Language::Es);
     }
 
     #[test]

@@ -3,13 +3,14 @@ use std::path::PathBuf;
 
 use aurea_core::{Book, Id, ImportedChapter, Job, JobStatus};
 use aurea_pipeline::waveform::Waveform;
-use aurea_pipeline::{Theme, Workspace};
+use aurea_pipeline::{Language, Theme, Workspace};
 use aurea_voices::{CatalogEntry, CatalogFile, CatalogLanguage, VoiceCatalog};
 use eframe::egui;
 use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, SnapshotOptions};
 
 use super::{Action, StudioApp, Tab};
+use crate::i18n::tr;
 use crate::theme;
 
 const WINDOW: [f32; 2] = [1000.0, 660.0];
@@ -324,6 +325,8 @@ fn populated_app_named(name: &str) -> StudioApp {
     seed_populated(&workspace);
     let mut app = StudioApp::new(workspace);
     app.settings.theme = Theme::Light;
+    app.settings.language = Language::En;
+    app.lang = Language::En;
     app.applied_theme = Theme::System;
     app.applied_dark = None;
     app.catalog = Some(sample_catalog());
@@ -367,11 +370,49 @@ fn renders_pressing_room_snapshots() {
 }
 
 #[test]
+fn renders_spanish_library_snapshot() {
+    let mut app = populated_app_named("spanish");
+    app.settings.language = Language::Es;
+    app.lang = Language::Es;
+    let mut harness = build_harness(app, false);
+    snapshot(&mut harness, "library-spanish");
+    drop(harness);
+    let _ = std::fs::remove_dir_all(fixture_root("spanish"));
+}
+
+fn render_localized_library(language: Language, fixture: &str, snapshot_name: &str) {
+    let mut app = populated_app_named(fixture);
+    app.settings.language = language;
+    app.lang = language;
+    let mut harness = build_harness(app, false);
+    snapshot(&mut harness, snapshot_name);
+    drop(harness);
+    let _ = std::fs::remove_dir_all(fixture_root(fixture));
+}
+
+#[test]
+fn renders_arabic_library_snapshot() {
+    render_localized_library(Language::Ar, "arabic", "library-arabic");
+}
+
+#[test]
+fn renders_chinese_library_snapshot() {
+    render_localized_library(Language::Zh, "chinese", "library-chinese");
+}
+
+#[test]
+fn renders_hindi_library_snapshot() {
+    render_localized_library(Language::Hi, "hindi", "library-hindi");
+}
+
+#[test]
 fn renders_empty_library_snapshot() {
     let root = fixture_root("empty");
     let workspace = Workspace::from_root(root.join("data"));
     let mut app = StudioApp::new(workspace);
     app.settings.theme = Theme::Light;
+    app.settings.language = Language::En;
+    app.lang = Language::En;
     app.applied_theme = Theme::System;
     app.applied_dark = None;
     let mut harness = build_harness(app, false);
@@ -414,6 +455,21 @@ fn navigation_tabs_are_accessible_and_clickable() {
     assert_eq!(harness.state().tab, Tab::Settings);
     drop(harness);
     let _ = std::fs::remove_dir_all(fixture_root("navigation"));
+}
+
+#[test]
+fn all_language_scripts_render_on_the_library_screen() {
+    let app = populated_app_named("languages");
+    let mut harness = build_harness(app, false);
+    for language in Language::ALL {
+        harness.state_mut().settings.language = language;
+        harness.state_mut().lang = language;
+        harness.run();
+        let add_book = tr(language, "Add book");
+        let _ = harness.get_by_label(add_book);
+    }
+    drop(harness);
+    let _ = std::fs::remove_dir_all(fixture_root("languages"));
 }
 
 #[test]

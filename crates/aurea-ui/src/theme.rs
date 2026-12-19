@@ -129,7 +129,13 @@ pub fn mono(text: impl Into<String>) -> RichText {
     RichText::new(text).family(mono_family()).size(12.0)
 }
 
-/// Installs the three families once per context.
+fn variable_font(bytes: &'static [u8]) -> Arc<FontData> {
+    let mut data = FontData::from_static(bytes);
+    data.tweak.coords = egui::epaint::text::VariationCoords::new([(b"wght", 400.0)]);
+    Arc::new(data)
+}
+
+/// Installs the three families plus Noto fallbacks for every supported script once per context.
 pub fn install_fonts(context: &egui::Context) {
     let mut fonts = FontDefinitions::default();
     fonts.font_data.insert(
@@ -156,28 +162,71 @@ pub fn install_fonts(context: &egui::Context) {
             "../assets/fonts/jetbrains_mono.ttf"
         ))),
     );
+    let noto = [
+        (
+            "noto-sans",
+            include_bytes!("../assets/fonts/noto_sans.ttf").as_slice(),
+        ),
+        (
+            "noto-sans-devanagari",
+            include_bytes!("../assets/fonts/noto_sans_devanagari.ttf").as_slice(),
+        ),
+        (
+            "noto-sans-bengali",
+            include_bytes!("../assets/fonts/noto_sans_bengali.ttf").as_slice(),
+        ),
+        (
+            "noto-sans-arabic",
+            include_bytes!("../assets/fonts/noto_sans_arabic.ttf").as_slice(),
+        ),
+        (
+            "noto-sans-sc",
+            include_bytes!("../assets/fonts/noto_sans_sc.ttf").as_slice(),
+        ),
+    ];
+    for (name, bytes) in noto {
+        fonts
+            .font_data
+            .insert(name.to_owned(), variable_font(bytes));
+    }
+    let fallbacks = [
+        "noto-sans",
+        "noto-sans-devanagari",
+        "noto-sans-bengali",
+        "noto-sans-arabic",
+        "noto-sans-sc",
+    ];
+    let with_fallbacks = |primary: &str| -> Vec<String> {
+        std::iter::once(primary.to_owned())
+            .chain(fallbacks.iter().map(|name| (*name).to_owned()))
+            .collect()
+    };
     fonts
         .families
-        .insert(heading_family(), vec!["bricolage".to_owned()]);
+        .insert(heading_family(), with_fallbacks("bricolage"));
     fonts
         .families
-        .insert(body_family(), vec!["literata".to_owned()]);
+        .insert(body_family(), with_fallbacks("literata"));
     fonts
         .families
-        .insert(italic_family(), vec!["literata-italic".to_owned()]);
+        .insert(italic_family(), with_fallbacks("literata-italic"));
     fonts
         .families
-        .insert(mono_family(), vec!["jetbrains".to_owned()]);
-    fonts
-        .families
-        .entry(FontFamily::Proportional)
-        .or_default()
-        .insert(0, "literata".to_owned());
-    fonts
-        .families
-        .entry(FontFamily::Monospace)
-        .or_default()
-        .insert(0, "jetbrains".to_owned());
+        .insert(mono_family(), with_fallbacks("jetbrains"));
+    let proportional = fonts.families.entry(FontFamily::Proportional).or_default();
+    proportional.insert(0, "literata".to_owned());
+    for name in fallbacks {
+        if !proportional.iter().any(|existing| existing == name) {
+            proportional.push(name.to_owned());
+        }
+    }
+    let monospace = fonts.families.entry(FontFamily::Monospace).or_default();
+    monospace.insert(0, "jetbrains".to_owned());
+    for name in fallbacks {
+        if !monospace.iter().any(|existing| existing == name) {
+            monospace.push(name.to_owned());
+        }
+    }
     context.set_fonts(fonts);
 }
 

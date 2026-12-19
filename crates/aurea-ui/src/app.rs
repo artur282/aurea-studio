@@ -7,7 +7,7 @@ use eframe::egui::Stroke;
 use aurea_core::{Book, CoreError};
 use aurea_pipeline::update::UpdateInfo;
 use aurea_pipeline::waveform::Waveform;
-use aurea_pipeline::{Settings, Theme, Workspace};
+use aurea_pipeline::{Language, Settings, Theme, Workspace};
 use aurea_tts::VoiceInfo;
 
 use aurea_voices::{CatalogEntry, VoiceCatalog};
@@ -22,6 +22,7 @@ use crate::downloads::{
     start_voice_download, start_voice_preview, start_waveform, TaskHandle, TaskOutcome,
 };
 use crate::editor::{ChapterEditor, EditorEvent};
+use crate::i18n::{t, tf};
 use crate::model::UiModel;
 use crate::theme;
 
@@ -129,6 +130,7 @@ struct StudioApp {
     waveform: Option<(String, Waveform)>,
     editor: ChapterEditor,
     settings: Settings,
+    lang: Language,
     applied_theme: Theme,
     applied_dark: Option<bool>,
     icon_sent: bool,
@@ -156,15 +158,16 @@ fn open_path(path: &std::path::Path) -> std::io::Result<()> {
 impl StudioApp {
     fn new(workspace: Workspace) -> Self {
         let mut model = UiModel::new(workspace);
-        if let Err(error) = model.refresh() {
-            model.status = format!("Cannot open the library: {error}");
-        }
         let settings = model
             .workspace
             .open_store_read_only()
             .ok()
             .and_then(|store| Settings::load(&store).ok())
             .unwrap_or_default();
+        let lang = settings.language.resolved();
+        if let Err(error) = model.refresh() {
+            model.status = tf!(lang, "Cannot open the library: {}", error);
+        }
         let export_path = settings
             .effective_export_dir(&model.workspace)
             .display()
@@ -201,6 +204,7 @@ impl StudioApp {
             waveform: None,
             editor: ChapterEditor::default(),
             settings,
+            lang,
             applied_theme: Theme::System,
             applied_dark: None,
             icon_sent: false,
@@ -215,6 +219,7 @@ impl StudioApp {
     }
 
     fn apply(&mut self, action: Action) {
+        let lang = self.lang;
         match action {
             Action::EditText { book_id } => {
                 let Some(book) = self
@@ -224,13 +229,14 @@ impl StudioApp {
                     .find(|book| book.id.as_str() == book_id)
                     .cloned()
                 else {
-                    self.model.status = "Select a book first".to_owned();
+                    self.model.status = t!(lang, "Select a book first").to_owned();
                     return;
                 };
+                self.editor.set_language(self.lang);
                 self.editor.open(&self.model.workspace, &book);
             }
             Action::Refresh => match self.model.refresh() {
-                Ok(()) => self.model.status = "Library refreshed".to_owned(),
+                Ok(()) => self.model.status = t!(lang, "Library refreshed").to_owned(),
                 Err(error) => self.model.status = error.to_string(),
             },
             Action::Import(path) => {
@@ -239,9 +245,12 @@ impl StudioApp {
                 }
                 match self.model.import(&path) {
                     Ok(summary) => {
-                        self.model.status = format!(
+                        self.model.status = tf!(
+                            lang,
                             "Imported {}: {} chapters, {} sentences",
-                            summary.book.title, summary.chapters, summary.sentences
+                            summary.book.title,
+                            summary.chapters,
+                            summary.sentences
                         );
                         self.selected = 0;
                     }
@@ -251,9 +260,10 @@ impl StudioApp {
             Action::ImportFolder(path) => match self.model.import_folder(&path) {
                 Ok(summary) => {
                     let mut status = if summary.scanned == 0 {
-                        format!("No EPUB or PDF files found in {}", path.display())
+                        tf!(lang, "No EPUB or PDF files found in {}", path.display())
                     } else {
-                        format!(
+                        tf!(
+                            lang,
                             "Scanned {}: {} imported, {} duplicates, {} failed",
                             path.display(),
                             summary.imported.len(),
@@ -266,7 +276,7 @@ impl StudioApp {
                             .file_name()
                             .and_then(|name| name.to_str())
                             .unwrap_or("file");
-                        status.push_str(&format!(" ({name}: {error})"));
+                        status.push_str(&tf!(lang, "({}: {})", name, error));
                     }
                     self.model.status = status;
                     if !summary.imported.is_empty() {
@@ -277,14 +287,18 @@ impl StudioApp {
             },
             Action::InstallVoice(path) => {
                 if path.as_os_str().is_empty() {
-                    self.model.status = "Type the path to a voice folder first".to_owned();
+                    self.model.status =
+                        t!(lang, "Type the path to a voice folder first").to_owned();
                     return;
                 }
                 match self.model.install_voice(&path) {
                     Ok(voice) => {
-                        self.model.status = format!(
+                        self.model.status = tf!(
+                            lang,
                             "Installed {} ({} · {})",
-                            voice.id, voice.language, voice.quality
+                            voice.id,
+                            voice.language,
+                            voice.quality
                         );
                         self.voice_index = 0;
                     }
@@ -317,6 +331,7 @@ impl StudioApp {
                     force,
                     self.settings.background_audio.clone(),
                     self.settings.background_volume,
+                    lang,
                 );
                 self.convert = Some(handle);
                 self.convert_book = Some(converted_book);
@@ -329,47 +344,57 @@ impl StudioApp {
             }
             Action::OpenOutput(path) => {
                 if let Err(error) = open_path(&path) {
-                    self.model.status = format!("Cannot open {}: {error}", path.display());
+                    self.model.status = tf!(lang, "Cannot open {}: {}", path.display(), error);
                 }
             }
             Action::LoadCatalog { refresh } => {
                 if self.catalog_task.is_none() {
                     self.catalog_reported = false;
-                    self.catalog_task = Some(start_catalog(self.model.workspace.clone(), refresh));
+                    self.catalog_task =
+                        Some(start_catalog(self.model.workspace.clone(), refresh, lang));
                 }
             }
             Action::DownloadVoice(entry) => {
                 if self.catalog_task.is_none() {
                     self.catalog_reported = false;
-                    self.catalog_task =
-                        Some(start_voice_download(self.model.workspace.clone(), entry));
+                    self.catalog_task = Some(start_voice_download(
+                        self.model.workspace.clone(),
+                        entry,
+                        lang,
+                    ));
                 }
             }
             Action::PreviewVoice(entry) => {
                 if self.catalog_task.is_none() {
                     self.catalog_reported = false;
-                    self.catalog_task =
-                        Some(start_voice_preview(self.model.workspace.clone(), entry));
+                    self.catalog_task = Some(start_voice_preview(
+                        self.model.workspace.clone(),
+                        entry,
+                        lang,
+                    ));
                 }
             }
             Action::CheckUpdate => {
                 if self.catalog_task.is_none() {
                     self.catalog_reported = false;
                     self.update_info = None;
-                    self.catalog_task = Some(start_update_check());
+                    self.catalog_task = Some(start_update_check(lang));
                 }
             }
             Action::InstallUpdate(info) => {
                 if self.catalog_task.is_none() {
                     self.catalog_reported = false;
-                    self.catalog_task = Some(start_update_install(info));
+                    self.catalog_task = Some(start_update_install(info, lang));
                 }
             }
             Action::InstallPiper => {
                 if self.catalog_task.is_none() {
                     self.catalog_reported = false;
-                    self.catalog_task =
-                        Some(start_piper_install(self.model.workspace.clone(), false));
+                    self.catalog_task = Some(start_piper_install(
+                        self.model.workspace.clone(),
+                        false,
+                        lang,
+                    ));
                 }
             }
             Action::Waveform { book_id, refresh } => {
@@ -379,6 +404,7 @@ impl StudioApp {
                         self.model.workspace.clone(),
                         aurea_core::Id::from(book_id),
                         refresh,
+                        lang,
                     ));
                 }
             }
@@ -390,7 +416,7 @@ impl StudioApp {
                 format,
             } => {
                 if destination.as_os_str().is_empty() {
-                    self.model.status = "Choose an export folder first".to_owned();
+                    self.model.status = t!(lang, "Choose an export folder first").to_owned();
                     return;
                 }
                 if self.catalog_task.is_none() {
@@ -403,6 +429,7 @@ impl StudioApp {
                         true,
                         android,
                         format,
+                        lang,
                     ));
                 }
             }
@@ -426,8 +453,9 @@ impl StudioApp {
                     .and_then(|mut store| self.settings.save(&mut store));
                 match saved {
                     Ok(()) => {
-                        self.model.status = "Settings saved".to_owned();
+                        self.model.status = t!(lang, "Settings saved").to_owned();
                         self.speed = self.settings.default_speed;
+                        self.lang = self.settings.language.resolved();
                     }
                     Err(error) => self.model.status = error.to_string(),
                 }
@@ -454,6 +482,7 @@ impl StudioApp {
     }
 
     fn poll_tasks(&mut self, context: &egui::Context) {
+        let lang = self.lang;
         let Some(handle) = &self.catalog_task else {
             return;
         };
@@ -468,7 +497,7 @@ impl StudioApp {
         self.catalog_reported = true;
         match state.outcome {
             Some(Ok(TaskOutcome::Catalog(catalog))) => {
-                self.model.status = format!("Catalog loaded: {} voices", catalog.entries.len());
+                self.model.status = tf!(lang, "Catalog loaded: {} voices", catalog.entries.len());
                 if let Some(language) = &self.catalog_language {
                     if !catalog.languages().iter().any(|(key, _)| key == language) {
                         self.catalog_language = None;
@@ -477,9 +506,12 @@ impl StudioApp {
                 self.catalog = Some(catalog);
             }
             Some(Ok(TaskOutcome::Voice(voice))) => {
-                self.model.status = format!(
+                self.model.status = tf!(
+                    lang,
                     "Downloaded {} ({} · {})",
-                    voice.id, voice.language, voice.quality
+                    voice.id,
+                    voice.language,
+                    voice.quality
                 );
                 self.voice_index = 0;
                 if let Err(error) = self.model.refresh() {
@@ -487,28 +519,30 @@ impl StudioApp {
                 }
             }
             Some(Ok(TaskOutcome::Piper(binary))) => {
-                self.model.status = format!("Piper installed at {}", binary.display());
+                self.model.status = tf!(lang, "Piper installed at {}", binary.display());
             }
             Some(Ok(TaskOutcome::Export(summary))) => {
-                self.model.status = format!(
+                self.model.status = tf!(
+                    lang,
                     "Exported to {}{}",
                     summary.folder.display(),
                     summary
                         .zip
                         .as_ref()
-                        .map(|zip| format!(" and {}", zip.display()))
+                        .map(|zip| tf!(lang, " and {}", zip.display()))
                         .unwrap_or_default()
                 );
             }
             Some(Ok(TaskOutcome::Audiobook(summary))) => {
-                self.model.status = format!(
+                self.model.status = tf!(
+                    lang,
                     "Exported {} to {}",
                     summary.format.label(),
                     summary.path.display()
                 );
             }
             Some(Ok(TaskOutcome::Preview { voice_id })) => {
-                self.model.status = format!("Previewed {voice_id}");
+                self.model.status = tf!(lang, "Previewed {}", voice_id);
                 if let Err(error) = self.model.refresh() {
                     self.model.status = error.to_string();
                 }
@@ -521,10 +555,11 @@ impl StudioApp {
                 self.update_info = None;
             }
             Some(Ok(TaskOutcome::Waveform { book_id, waveform })) => {
-                self.model.status = format!(
-                    "Waveform: {} bars, {:.1} min",
+                self.model.status = tf!(
+                    lang,
+                    "Waveform: {} bars, {} min",
                     waveform.buckets.len(),
-                    waveform.duration_ms as f64 / 60_000.0
+                    format!("{:.1}", waveform.duration_ms as f64 / 60_000.0)
                 );
                 self.waveform = Some((book_id.to_string(), waveform));
             }
@@ -542,6 +577,7 @@ impl StudioApp {
     }
 
     fn header(&mut self, ui: &mut egui::Ui) {
+        let lang = self.lang;
         let p = theme::current(ui);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
@@ -549,14 +585,14 @@ impl StudioApp {
             ui.label(theme::display("studio", 20.0).color(p.primary));
             ui.add_space(22.0);
             ui.spacing_mut().item_spacing.x = 4.0;
-            self.nav_button(ui, Tab::Library, "Library");
-            self.nav_button(ui, Tab::Voices, "Voices");
-            self.nav_button(ui, Tab::Jobs, "Jobs");
-            self.nav_button(ui, Tab::Settings, "Settings");
+            self.nav_button(ui, Tab::Library, t!(lang, "Library"));
+            self.nav_button(ui, Tab::Voices, t!(lang, "Voices"));
+            self.nav_button(ui, Tab::Jobs, t!(lang, "Jobs"));
+            self.nav_button(ui, Tab::Settings, t!(lang, "Settings"));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
-                    .add(theme::ghost_button(p, "Refresh"))
-                    .on_hover_text("Reload the library, voices and jobs")
+                    .add(theme::ghost_button(p, t!(lang, "Refresh")))
+                    .on_hover_text(t!(lang, "Reload the library, voices and jobs"))
                     .clicked()
                 {
                     self.apply(Action::Refresh);
@@ -564,8 +600,11 @@ impl StudioApp {
                 ui.add_space(4.0);
                 let status = self.model.status.trim().to_owned();
                 if status.is_empty() {
-                    ui.label(theme::mono("Local").color(p.muted))
-                        .on_hover_text("Library, voices and renders stay on this machine");
+                    ui.label(theme::mono(t!(lang, "Local")).color(p.muted))
+                        .on_hover_text(t!(
+                            lang,
+                            "Library, voices and renders stay on this machine"
+                        ));
                 } else {
                     let has_error = status.to_lowercase().contains("error")
                         || status.to_lowercase().contains("cannot");
@@ -584,6 +623,7 @@ impl StudioApp {
     }
 
     fn library(&mut self, ui: &mut egui::Ui) {
+        let lang = self.lang;
         let p = theme::current(ui);
         let books = self.model.books.clone();
         let voices = self.model.voices.clone();
@@ -596,33 +636,40 @@ impl StudioApp {
             .is_some_and(|handle| handle.snapshot().running);
 
         let count = match books.len() {
-            0 => "No books yet".to_owned(),
-            1 => "1 book on the shelf".to_owned(),
-            count => format!("{count} books on the shelf"),
+            0 => t!(lang, "No books yet").to_owned(),
+            1 => t!(lang, "1 book on the shelf").to_owned(),
+            count => tf!(lang, "{} books on the shelf", count),
         };
-        screen_header(ui, "Library", &count);
+        screen_header(ui, t!(lang, "Library"), &count);
         ui.horizontal(|ui| {
             if ui
-                .add(theme::primary_button(p, "Add book"))
-                .on_hover_text("Open the file explorer for an EPUB or PDF")
+                .add(theme::primary_button(p, t!(lang, "Add book")))
+                .on_hover_text(t!(lang, "Open the file explorer for an EPUB or PDF"))
                 .clicked()
             {
-                if let Some(path) = dialogs::pick_book() {
+                if let Some(path) =
+                    dialogs::pick_book(t!(lang, "Add a book"), t!(lang, "Books (EPUB, PDF)"))
+                {
                     self.apply(Action::Import(path));
                 }
             }
             if ui
-                .add(theme::ghost_button(p, "Scan folder"))
-                .on_hover_text("Import every EPUB and PDF in a folder and its subfolders")
+                .add(theme::ghost_button(p, t!(lang, "Scan folder")))
+                .on_hover_text(t!(
+                    lang,
+                    "Import every EPUB and PDF in a folder and its subfolders"
+                ))
                 .clicked()
             {
-                if let Some(folder) = dialogs::pick_folder("Scan a folder for EPUB and PDF books") {
+                if let Some(folder) =
+                    dialogs::pick_folder(t!(lang, "Scan a folder for EPUB and PDF books"))
+                {
                     self.apply(Action::ImportFolder(folder));
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(
-                    theme::mono("or drop an EPUB or PDF anywhere")
+                    theme::mono(t!(lang, "or drop an EPUB or PDF anywhere"))
                         .color(p.muted)
                         .size(12.0),
                 );
@@ -645,26 +692,26 @@ impl StudioApp {
                             egui::Layout::top_down(egui::Align::LEFT),
                             |ui| {
                                 ui.add_space(8.0);
-                                ui.label(theme::display("Press your", 34.0).color(p.ink));
-                                ui.label(theme::display("first audiobook", 34.0).color(p.ink));
+                                ui.label(theme::display(t!(lang, "Press your"), 34.0).color(p.ink));
+                                ui.label(theme::display(t!(lang, "first audiobook"), 34.0).color(p.ink));
                                 ui.add_space(8.0);
                                 ui.label(
-                                    theme::body("Use Add book, scan a folder, or drop an EPUB or PDF anywhere in this window. The library stays local and the voices work offline.")
+                                    theme::body(t!(lang, "Use Add book, scan a folder, or drop an EPUB or PDF anywhere in this window. The library stays local and the voices work offline."))
                                         .color(p.muted),
                                 );
                             },
                         );
                         ui.add_space(8.0);
-                        empty_press_art(ui, p);
+                        empty_press_art(ui, p, lang);
                     });
                     let panel_inner = (available - 32.0).max(260.0);
                     ui.add_space((panel_inner - 312.0).max(4.0));
                     theme::rule(ui);
                     ui.add_space(8.0);
                     let steps = [
-                        ("01", "Add a book", "EPUB, PDF, or OCR for scans"),
-                        ("02", "Cast a voice", "Piper models stay on this machine"),
-                        ("03", "Press & master", "Bundle, M4B, MP3 and waveform"),
+                        ("01", t!(lang, "Add a book"), t!(lang, "EPUB, PDF, or OCR for scans")),
+                        ("02", t!(lang, "Cast a voice"), t!(lang, "Piper models stay on this machine")),
+                        ("03", t!(lang, "Press & master"), t!(lang, "Bundle, M4B, MP3 and waveform")),
                     ];
                     ui.columns(3, |columns| {
                         for (index, column) in columns.iter_mut().enumerate() {
@@ -692,7 +739,7 @@ impl StudioApp {
                     theme::panel_frame(ui).show(ui, |ui| {
                         ui.set_min_width(shelf_width - pad * 2.0);
                         ui.set_min_height((content_height - pad * 2.0).max(160.0));
-                        ui.label(theme::display("Shelf", 20.0).color(p.ink));
+                        ui.label(theme::display(t!(lang, "Shelf"), 20.0).color(p.ink));
                         theme::hairline(ui);
                         let grid_width = (shelf_width - pad * 2.0 - 4.0).max(160.0);
                         let cover_width = ((grid_width - 12.0) / 2.0).max(70.0);
@@ -713,6 +760,7 @@ impl StudioApp {
                                                 index,
                                                 egui::vec2(cover_width, cover_height),
                                                 self.selected == index,
+                                                lang,
                                             );
                                             if response.clicked() {
                                                 self.selected = index;
@@ -757,6 +805,7 @@ impl StudioApp {
         voices: &[VoiceInfo],
         running: bool,
     ) {
+        let lang = self.lang;
         let p = theme::current(ui);
         let busy = self
             .catalog_task
@@ -777,7 +826,7 @@ impl StudioApp {
             .source_path
             .file_name()
             .and_then(|name| name.to_str())
-            .unwrap_or("source file");
+            .unwrap_or(t!(lang, "source file"));
         let language = book.language.as_deref().unwrap_or("und");
         let added = book
             .created_at
@@ -789,7 +838,7 @@ impl StudioApp {
         theme::panel_frame(ui).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.horizontal_top(|ui| {
-                cover::book_jacket(ui, book, index, egui::vec2(108.0, 144.0));
+                cover::book_jacket(ui, book, index, egui::vec2(108.0, 144.0), lang);
                 ui.add_space(6.0);
                 ui.vertical(|ui| {
                     ui.set_min_width(ui.available_width());
@@ -814,9 +863,9 @@ impl StudioApp {
                             egui::Layout::right_to_left(egui::Align::Center),
                             |ui| {
                                 if ui
-                                    .add(theme::ghost_button(p, "Edit proof"))
+                                    .add(theme::ghost_button(p, t!(lang, "Edit proof")))
                                     .on_hover_text(
-                                        "Edit chapter titles, sentences, voices and pronunciation without changing the source",
+                                        t!(lang, "Edit chapter titles, sentences, voices and pronunciation without changing the source"),
                                     )
                                     .clicked()
                                 {
@@ -833,7 +882,7 @@ impl StudioApp {
                         theme::body(
                             book.author
                                 .clone()
-                                .unwrap_or_else(|| "Unknown author".to_owned()),
+                                .unwrap_or_else(|| t!(lang, "Unknown author").to_owned()),
                         )
                         .color(p.muted)
                         .size(15.0),
@@ -841,10 +890,10 @@ impl StudioApp {
                     ui.add_space(10.0);
                     theme::hairline(ui);
                     ui.horizontal(|ui| {
-                        ui.label(theme::mono("Added").color(p.muted).size(12.0));
+                        ui.label(theme::mono(t!(lang, "Added")).color(p.muted).size(12.0));
                         ui.label(theme::mono(added).color(p.ink).size(12.0));
                         ui.label(theme::mono("·").color(p.accent_ink));
-                        ui.label(theme::mono("File").color(p.muted).size(12.0));
+                        ui.label(theme::mono(t!(lang, "File")).color(p.muted).size(12.0));
                         ui.label(theme::mono(short_id).color(p.ink).size(12.0));
                     });
                 });
@@ -855,10 +904,10 @@ impl StudioApp {
         theme::panel_frame(ui).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.label(theme::display("Press run", 20.0).color(p.ink));
+                ui.label(theme::display(t!(lang, "Press run"), 20.0).color(p.ink));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
-                        theme::mono("Voice → speed → press")
+                        theme::mono(t!(lang, "Voice → speed → press"))
                             .color(p.muted)
                             .size(12.0),
                     );
@@ -867,9 +916,13 @@ impl StudioApp {
             theme::hairline(ui);
             if voices.is_empty() {
                 ui.label(
-                    theme::body("Install a Piper voice before pressing this book.").color(p.muted),
+                    theme::body(t!(lang, "Install a Piper voice before pressing this book."))
+                        .color(p.muted),
                 );
-                if ui.add(theme::primary_button(p, "Open voices")).clicked() {
+                if ui
+                    .add(theme::primary_button(p, t!(lang, "Open voices")))
+                    .clicked()
+                {
                     self.tab = Tab::Voices;
                 }
             } else {
@@ -880,7 +933,8 @@ impl StudioApp {
                     ui.vertical(|ui| {
                         ui.horizontal(|ui| {
                             ui.label(theme::display("01", 16.0).color(p.primary));
-                            let label = ui.label(theme::mono("Voice").color(p.muted).size(12.0));
+                            let label =
+                                ui.label(theme::mono(t!(lang, "Voice")).color(p.muted).size(12.0));
                             let combo = egui::ComboBox::from_id_salt("book-voice")
                                 .width(198.0)
                                 .selected_text(
@@ -916,40 +970,50 @@ impl StudioApp {
                                 egui::Slider::new(&mut self.speed, 0.5..=2.0)
                                     .max_decimals(2)
                                     .trailing_fill(true)
-                                    .text("Speed"),
+                                    .text(t!(lang, "Speed")),
                             );
                         });
                     });
                 });
                 let bed = if self.background_path.trim().is_empty() {
-                    "No background bed"
+                    t!(lang, "No background bed")
                 } else {
-                    "Background bed on"
+                    t!(lang, "Background bed on")
                 };
                 ui.horizontal(|ui| {
                     if running {
                         theme::state_dot(ui, p.accent);
-                        ui.label(theme::mono("Conversion running").color(p.accent_ink));
+                        ui.label(theme::mono(t!(lang, "Conversion running")).color(p.accent_ink));
                     } else if has_bundle {
                         ui.label(
-                            theme::mono("Unchanged chapters are reused")
+                            theme::mono(t!(lang, "Unchanged chapters are reused"))
                                 .color(p.muted)
                                 .size(12.0),
                         );
                     } else {
-                        ui.label(theme::mono("Ready to press").color(p.muted).size(12.0));
+                        ui.label(
+                            theme::mono(t!(lang, "Ready to press"))
+                                .color(p.muted)
+                                .size(12.0),
+                        );
                     }
                     ui.label(theme::mono(format!("· {bed}")).color(p.muted).size(12.0));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let action_label = if has_bundle {
-                            "Re-render book"
+                            t!(lang, "Re-render book")
                         } else {
-                            "Press book"
+                            t!(lang, "Press book")
                         };
                         let help = if has_bundle {
-                            "Reuse unchanged chapters and re-synthesize only the edited ones"
+                            t!(
+                                lang,
+                                "Reuse unchanged chapters and re-synthesize only the edited ones"
+                            )
                         } else {
-                            "Synthesize the book with the selected voice and settings"
+                            t!(
+                                lang,
+                                "Synthesize the book with the selected voice and settings"
+                            )
                         };
                         if ui
                             .add_enabled(!running, theme::primary_button(p, action_label))
@@ -990,7 +1054,8 @@ impl StudioApp {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    if ui.add(theme::ghost_button(p, "Cancel")).clicked() {
+                                    if ui.add(theme::ghost_button(p, t!(lang, "Cancel"))).clicked()
+                                    {
                                         self.apply(Action::Cancel);
                                     }
                                 },
@@ -1008,15 +1073,19 @@ impl StudioApp {
                                 ui.horizontal(|ui| {
                                     theme::state_dot(ui, p.success);
                                     ui.label(
-                                        theme::mono(format!(
-                                            "Done · {} chapters · {:.1} min",
+                                        theme::mono(tf!(
+                                            lang,
+                                            "Done · {} chapters · {} min",
                                             outcome.chapters,
-                                            outcome.duration_ms as f64 / 60_000.0
+                                            format!("{:.1}", outcome.duration_ms as f64 / 60_000.0)
                                         ))
                                         .color(p.ink)
                                         .size(12.0),
                                     );
-                                    if ui.add(theme::ghost_button(p, "Open folder")).clicked() {
+                                    if ui
+                                        .add(theme::ghost_button(p, t!(lang, "Open folder")))
+                                        .clicked()
+                                    {
                                         self.apply(Action::OpenOutput(outcome.output_dir.clone()));
                                     }
                                 });
@@ -1040,10 +1109,10 @@ impl StudioApp {
             theme::panel_frame(ui).show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    ui.label(theme::display("Mastering", 20.0).color(p.ink));
+                    ui.label(theme::display(t!(lang, "Mastering"), 20.0).color(p.ink));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
-                            theme::mono("Bundle · M4B · MP3 · sidecars")
+                            theme::mono(t!(lang, "Bundle · M4B · MP3 · sidecars"))
                                 .color(p.muted)
                                 .size(12.0),
                         );
@@ -1051,10 +1120,14 @@ impl StudioApp {
                 });
                 theme::hairline(ui);
                 ui.horizontal(|ui| {
-                    ui.label(theme::mono("Format").color(p.muted).size(12.0));
+                    ui.label(theme::mono(t!(lang, "Format")).color(p.muted).size(12.0));
                     ui.spacing_mut().item_spacing.x = 4.0;
                     if ui
-                        .add(theme::nav_tab(p, self.export_format.is_none(), "Bundle"))
+                        .add(theme::nav_tab(
+                            p,
+                            self.export_format.is_none(),
+                            t!(lang, "Bundle"),
+                        ))
                         .clicked()
                     {
                         self.export_format = None;
@@ -1081,7 +1154,8 @@ impl StudioApp {
                     }
                 });
                 ui.horizontal(|ui| {
-                    let label = ui.label(theme::mono("Export to").color(p.muted).size(12.0));
+                    let label =
+                        ui.label(theme::mono(t!(lang, "Export to")).color(p.muted).size(12.0));
                     let width = (ui.available_width() - 145.0).max(150.0);
                     ui.add(
                         egui::TextEdit::singleline(&mut self.export_path)
@@ -1091,8 +1165,11 @@ impl StudioApp {
                     )
                     .labelled_by(label.id);
                     ui.add_enabled_ui(self.export_format.is_none(), |ui| {
-                        ui.checkbox(&mut self.export_android, "Áurea sidecars")
-                            .on_hover_text("Include android/ audio and camelCase sidecars");
+                        ui.checkbox(&mut self.export_android, t!(lang, "Áurea sidecars"))
+                            .on_hover_text(t!(
+                                lang,
+                                "Include android/ audio and camelCase sidecars"
+                            ));
                     });
                 });
                 ui.horizontal(|ui| {
@@ -1100,9 +1177,12 @@ impl StudioApp {
                         if ui
                             .add_enabled(
                                 !busy,
-                                theme::primary_button(p, format!("Export {}", format.label())),
+                                theme::primary_button(p, tf!(lang, "Export {}", format.label())),
                             )
-                            .on_hover_text("Export one audiobook file with chapters and cover")
+                            .on_hover_text(t!(
+                                lang,
+                                "Export one audiobook file with chapters and cover"
+                            ))
                             .clicked()
                         {
                             self.apply(Action::Export {
@@ -1115,8 +1195,8 @@ impl StudioApp {
                         }
                     } else {
                         if ui
-                            .add_enabled(!busy, theme::primary_button(p, "Export folder"))
-                            .on_hover_text("Copy the bundle into a folder")
+                            .add_enabled(!busy, theme::primary_button(p, t!(lang, "Export folder")))
+                            .on_hover_text(t!(lang, "Copy the bundle into a folder"))
                             .clicked()
                         {
                             self.apply(Action::Export {
@@ -1128,8 +1208,8 @@ impl StudioApp {
                             });
                         }
                         if ui
-                            .add_enabled(!busy, theme::ghost_button(p, "Export zip"))
-                            .on_hover_text("Create a zip of the bundle")
+                            .add_enabled(!busy, theme::ghost_button(p, t!(lang, "Export zip")))
+                            .on_hover_text(t!(lang, "Create a zip of the bundle"))
                             .clicked()
                         {
                             self.apply(Action::Export {
@@ -1143,8 +1223,11 @@ impl StudioApp {
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
-                            .add_enabled(!busy, theme::quiet_button(p, "Refresh waveform"))
-                            .on_hover_text("Rebuild the cached waveform")
+                            .add_enabled(
+                                !busy,
+                                theme::quiet_button(p, t!(lang, "Refresh waveform")),
+                            )
+                            .on_hover_text(t!(lang, "Rebuild the cached waveform"))
                             .clicked()
                         {
                             self.apply(Action::Waveform {
@@ -1153,8 +1236,8 @@ impl StudioApp {
                             });
                         }
                         if ui
-                            .add_enabled(!busy, theme::quiet_button(p, "Show waveform"))
-                            .on_hover_text("Analyze book.opus and draw its peak waveform")
+                            .add_enabled(!busy, theme::quiet_button(p, t!(lang, "Show waveform")))
+                            .on_hover_text(t!(lang, "Analyze book.opus and draw its peak waveform"))
                             .clicked()
                         {
                             self.apply(Action::Waveform {
@@ -1167,7 +1250,7 @@ impl StudioApp {
                 if let Some((book_id, waveform)) = &self.waveform {
                     if book_id == &book.id.to_string() {
                         ui.add_space(2.0);
-                        draw_waveform(ui, p, waveform);
+                        draw_waveform(ui, p, waveform, lang);
                     }
                 }
             });
@@ -1175,11 +1258,14 @@ impl StudioApp {
             theme::inset_frame(ui).show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    ui.label(theme::display("Mastering", 19.0).color(p.ink));
+                    ui.label(theme::display(t!(lang, "Mastering"), 19.0).color(p.ink));
                     ui.label(
-                        theme::mono("M4B, MP3, bundle and waveform unlock after the first press")
-                            .color(p.muted)
-                            .size(12.0),
+                        theme::mono(t!(
+                            lang,
+                            "M4B, MP3, bundle and waveform unlock after the first press"
+                        ))
+                        .color(p.muted)
+                        .size(12.0),
                     );
                 });
             });
@@ -1187,6 +1273,7 @@ impl StudioApp {
     }
 
     fn voices(&mut self, ui: &mut egui::Ui) {
+        let lang = self.lang;
         let p = theme::current(ui);
         let pad = theme::PANEL_PAD;
         let mut action: Option<Action> = None;
@@ -1195,19 +1282,23 @@ impl StudioApp {
         let task = self.catalog_task.as_ref().map(|handle| handle.snapshot());
         let idle = task.as_ref().is_none_or(|task| !task.running);
 
-        let meta = format!(
+        let meta = tf!(
+            lang,
             "{} installed · {}",
             installed.len(),
             if piper.is_ok() {
-                "Piper ready"
+                t!(lang, "Piper ready")
             } else {
-                "Piper missing"
+                t!(lang, "Piper missing")
             }
         );
-        screen_header(ui, "Casting", &meta);
+        screen_header(ui, t!(lang, "Casting"), &meta);
         ui.label(
-            theme::body("Download a voice once; it lives on this machine and works offline.")
-                .color(p.muted),
+            theme::body(t!(
+                lang,
+                "Download a voice once; it lives on this machine and works offline."
+            ))
+            .color(p.muted),
         );
         ui.add_space(6.0);
 
@@ -1243,13 +1334,13 @@ impl StudioApp {
                         ui.set_max_width(left_width - pad * 2.0);
                         ui.set_min_height((content_height - pad * 2.0).max(160.0));
                         ui.horizontal(|ui| {
-                            ui.label(theme::display("On this machine", 19.0).color(p.ink));
+                            ui.label(theme::display(t!(lang, "On this machine"), 19.0).color(p.ink));
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
                                     if piper.is_err()
                                         && ui
-                                            .add(theme::accent_button(p, "Install Piper"))
+                                            .add(theme::accent_button(p, t!(lang, "Install Piper")))
                                             .clicked()
                                     {
                                         action = Some(Action::InstallPiper);
@@ -1266,7 +1357,7 @@ impl StudioApp {
                                 if installed.is_empty() {
                                     ui.label(
                                         theme::body(
-                                            "No voices installed yet. Download one from the catalog or install a local folder.",
+                                            t!(lang, "No voices installed yet. Download one from the catalog or install a local folder."),
                                         )
                                         .color(p.muted),
                                     );
@@ -1293,12 +1384,12 @@ impl StudioApp {
                             });
                         theme::hairline(ui);
                         ui.label(
-                            theme::mono("Install local folder")
+                            theme::mono(t!(lang, "Install local folder"))
                                 .color(p.muted)
                                 .size(12.0),
                         );
                         let label = ui.label(
-                            theme::body("A folder with one .onnx model and its .onnx.json config")
+                            theme::body(t!(lang, "A folder with one .onnx model and its .onnx.json config"))
                                 .color(p.muted)
                                 .size(13.0),
                         );
@@ -1311,12 +1402,12 @@ impl StudioApp {
                             )
                             .labelled_by(label.id)
                             .on_hover_text(
-                                "A folder containing one .onnx model and its .onnx.json config",
+                                t!(lang, "A folder containing one .onnx model and its .onnx.json config"),
                             );
                         let _ = edit;
                         if ui
-                            .add(theme::ghost_button(p, "Install folder"))
-                            .on_hover_text("Copy and register this local voice")
+                            .add(theme::ghost_button(p, t!(lang, "Install folder")))
+                            .on_hover_text(t!(lang, "Copy and register this local voice"))
                             .clicked()
                         {
                             action =
@@ -1335,18 +1426,18 @@ impl StudioApp {
                     ui.set_max_width(right_width - pad * 2.0);
                     ui.set_min_height((content_height - pad * 2.0).max(160.0));
                     ui.horizontal(|ui| {
-                        ui.label(theme::display("Public catalog", 19.0).color(p.ink));
+                        ui.label(theme::display(t!(lang, "Public catalog"), 19.0).color(p.ink));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui
-                                .add(theme::ghost_button(p, "Fetch latest"))
-                                .on_hover_text("Download the latest public voice catalog")
+                                .add(theme::ghost_button(p, t!(lang, "Fetch latest")))
+                                .on_hover_text(t!(lang, "Download the latest public voice catalog"))
                                 .clicked()
                             {
                                 action = Some(Action::LoadCatalog { refresh: true });
                             }
                             if ui
-                                .add(theme::ghost_button(p, "Load cached"))
-                                .on_hover_text("Open the saved catalog; download it if missing")
+                                .add(theme::ghost_button(p, t!(lang, "Load cached")))
+                                .on_hover_text(t!(lang, "Open the saved catalog; download it if missing"))
                                 .clicked()
                             {
                                 action = Some(Action::LoadCatalog { refresh: false });
@@ -1359,7 +1450,7 @@ impl StudioApp {
                         .map(VoiceCatalog::languages)
                         .unwrap_or_default();
                     ui.horizontal(|ui| {
-                        let label = ui.label(theme::mono("Language").color(p.muted).size(12.0));
+                        let label = ui.label(theme::mono(t!(lang, "Language")).color(p.muted).size(12.0));
                         let selected_label = self
                             .catalog_language
                             .as_ref()
@@ -1369,7 +1460,7 @@ impl StudioApp {
                                     .find(|(family, _)| family == selected)
                                     .map(|(_, name)| name.clone())
                             })
-                            .unwrap_or_else(|| "All languages".to_owned());
+                            .unwrap_or_else(|| t!(lang, "All languages").to_owned());
                         let combo = egui::ComboBox::from_id_salt("catalog-language")
                             .width(170.0)
                             .selected_text(theme::mono(selected_label).color(p.ink))
@@ -1377,7 +1468,7 @@ impl StudioApp {
                                 ui.selectable_value(
                                     &mut self.catalog_language,
                                     None,
-                                    "All languages",
+                                    t!(lang, "All languages"),
                                 );
                                 for (family, name) in &languages {
                                     ui.selectable_value(
@@ -1390,7 +1481,7 @@ impl StudioApp {
                         combo.response.labelled_by(label.id);
                     });
                     ui.horizontal(|ui| {
-                        let label = ui.label(theme::mono("Search").color(p.muted).size(12.0));
+                        let label = ui.label(theme::mono(t!(lang, "Search")).color(p.muted).size(12.0));
                         let width = (ui.available_width() - 10.0).max(120.0);
                         ui.add(
                             egui::TextEdit::singleline(&mut self.catalog_search)
@@ -1422,11 +1513,15 @@ impl StudioApp {
                                                     .color(p.ink),
                                             );
                                             ui.label(
-                                                theme::mono(format!(
-                                                    "{} · {} · {:.1} MB",
+                                                theme::mono(tf!(
+                                                    lang,
+                                                    "{} · {} · {} MB",
                                                     entry.language.code,
                                                     entry.quality,
-                                                    entry.total_size() as f64 / 1_000_000.0
+                                                    format!(
+                                                        "{:.1}",
+                                                        entry.total_size() as f64 / 1_000_000.0
+                                                    )
                                                 ))
                                                 .color(p.muted)
                                                 .size(12.0),
@@ -1438,9 +1533,10 @@ impl StudioApp {
                                                 if ui
                                                     .add_enabled(
                                                         idle,
-                                                        theme::ghost_button(p, "Download"),
+                                                        theme::ghost_button(p, t!(lang, "Download")),
                                                     )
-                                                    .on_hover_text(format!(
+                                                    .on_hover_text(tf!(
+                                                        lang,
                                                         "Download {} and install it locally",
                                                         entry.key
                                                     ))
@@ -1453,9 +1549,10 @@ impl StudioApp {
                                                 if ui
                                                     .add_enabled(
                                                         idle,
-                                                        theme::ghost_button(p, "Preview"),
+                                                        theme::ghost_button(p, t!(lang, "Preview")),
                                                     )
-                                                    .on_hover_text(format!(
+                                                    .on_hover_text(tf!(
+                                                        lang,
                                                         "Play a short sample with {} (downloads it if needed)",
                                                         entry.key
                                                     ))
@@ -1474,7 +1571,7 @@ impl StudioApp {
                     } else {
                         ui.label(
                             theme::body(
-                                "Load the catalog to download voices from the public Piper repository.",
+                                t!(lang, "Load the catalog to download voices from the public Piper repository."),
                             )
                             .color(p.muted),
                         );
@@ -1499,6 +1596,7 @@ impl StudioApp {
     }
 
     fn settings(&mut self, ui: &mut egui::Ui) {
+        let lang = self.lang;
         let p = theme::current(ui);
         let pad = theme::PANEL_PAD;
         let root = self.model.workspace.root().to_path_buf();
@@ -1510,16 +1608,19 @@ impl StudioApp {
 
         screen_header(
             ui,
-            "Settings",
-            "Local preferences · stored in the library database",
+            t!(lang, "Settings"),
+            t!(lang, "Local preferences · stored in the library database"),
         );
         ui.horizontal(|ui| {
-            if ui.add(theme::primary_button(p, "Save settings")).clicked() {
+            if ui
+                .add(theme::primary_button(p, t!(lang, "Save settings")))
+                .clicked()
+            {
                 self.apply(Action::SaveSettings);
             }
             if ui
-                .add(theme::ghost_button(p, "Restore defaults"))
-                .on_hover_text("Reset the unsaved form to the built-in defaults")
+                .add(theme::ghost_button(p, t!(lang, "Restore defaults")))
+                .on_hover_text(t!(lang, "Reset the unsaved form to the built-in defaults"))
                 .clicked()
             {
                 self.settings = Settings::default();
@@ -1549,10 +1650,10 @@ impl StudioApp {
                 theme::panel_frame(ui).show(ui, |ui| {
                     ui.set_min_width(form_width);
                     ui.set_max_width(form_width);
-                    ui.label(theme::display("Folders", 19.0).color(p.ink));
+                    ui.label(theme::display(t!(lang, "Folders"), 19.0).color(p.ink));
                     theme::hairline(ui);
                     let output_label =
-                        ui.label(theme::mono("Output folder").color(p.muted).size(12.0));
+                        ui.label(theme::mono(t!(lang, "Output folder")).color(p.muted).size(12.0));
                     ui.horizontal(|ui| {
                         let width = (ui.available_width() - 92.0).max(140.0);
                         ui.add(
@@ -1563,18 +1664,18 @@ impl StudioApp {
                         )
                         .labelled_by(output_label.id);
                         if ui
-                            .add(theme::ghost_button(p, "Browse"))
-                            .on_hover_text("Choose the output folder")
+                            .add(theme::ghost_button(p, t!(lang, "Browse")))
+                            .on_hover_text(t!(lang, "Choose the output folder"))
                             .clicked()
                         {
-                            if let Some(folder) = dialogs::pick_folder("Choose the output folder") {
+                            if let Some(folder) = dialogs::pick_folder(t!(lang, "Choose the output folder")) {
                                 self.output_path = folder.display().to_string();
                             }
                         }
                     });
                     ui.add_space(4.0);
                     let export_label =
-                        ui.label(theme::mono("Export folder").color(p.muted).size(12.0));
+                        ui.label(theme::mono(t!(lang, "Export folder")).color(p.muted).size(12.0));
                     ui.horizontal(|ui| {
                         let width = (ui.available_width() - 92.0).max(140.0);
                         ui.add(
@@ -1585,18 +1686,18 @@ impl StudioApp {
                         )
                         .labelled_by(export_label.id);
                         if ui
-                            .add(theme::ghost_button(p, "Browse"))
-                            .on_hover_text("Choose the export folder")
+                            .add(theme::ghost_button(p, t!(lang, "Browse")))
+                            .on_hover_text(t!(lang, "Choose the export folder"))
                             .clicked()
                         {
-                            if let Some(folder) = dialogs::pick_folder("Choose the export folder") {
+                            if let Some(folder) = dialogs::pick_folder(t!(lang, "Choose the export folder")) {
                                 self.export_path = folder.display().to_string();
                             }
                         }
                     });
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
-                        ui.label(theme::mono("Data root").color(p.muted).size(12.0));
+                        ui.label(theme::mono(t!(lang, "Data root")).color(p.muted).size(12.0));
                         ui.add(
                             egui::Label::new(
                                 theme::mono(root.display().to_string())
@@ -1605,7 +1706,7 @@ impl StudioApp {
                             )
                             .truncate(),
                         )
-                        .on_hover_text("Change it with --data-dir or AUREA_STUDIO_HOME");
+                        .on_hover_text(t!(lang, "Change it with --data-dir or AUREA_STUDIO_HOME"));
                     });
                 });
                 ui.add_space(10.0);
@@ -1613,13 +1714,13 @@ impl StudioApp {
                 theme::panel_frame(ui).show(ui, |ui| {
                     ui.set_min_width(form_width);
                     ui.set_max_width(form_width);
-                    ui.label(theme::display("Defaults", 19.0).color(p.ink));
+                    ui.label(theme::display(t!(lang, "Defaults"), 19.0).color(p.ink));
                     theme::hairline(ui);
                     ui.horizontal(|ui| {
-                        let label = ui.label(theme::mono("Voice").color(p.muted).size(12.0));
+                        let label = ui.label(theme::mono(t!(lang, "Voice")).color(p.muted).size(12.0));
                         if installed.is_empty() {
                             ui.label(
-                                theme::body("Install a Piper voice in the Casting tab first.")
+                                theme::body(t!(lang, "Install a Piper voice in the Casting tab first."))
                                     .color(p.muted),
                             );
                         } else {
@@ -1643,17 +1744,17 @@ impl StudioApp {
                     });
                     ui.add(
                         egui::Slider::new(&mut self.speed, 0.5..=2.0)
-                            .text("Speed")
+                            .text(t!(lang, "Speed"))
                             .max_decimals(2)
                             .trailing_fill(true),
                     );
                     ui.checkbox(
                         &mut self.settings.keep_temp,
-                        "Keep per-chapter cache after each conversion",
+                        t!(lang, "Keep per-chapter cache after each conversion"),
                     )
-                    .on_hover_text("Reuse unchanged chapters when editing and re-rendering");
+                    .on_hover_text(t!(lang, "Reuse unchanged chapters when editing and re-rendering"));
                     let background_label =
-                        ui.label(theme::mono("Background audio").color(p.muted).size(12.0));
+                        ui.label(theme::mono(t!(lang, "Background audio")).color(p.muted).size(12.0));
                     ui.horizontal(|ui| {
                         let width = (ui.available_width() - 92.0).max(140.0);
                         ui.add(
@@ -1664,20 +1765,21 @@ impl StudioApp {
                         )
                         .labelled_by(background_label.id);
                         if ui
-                            .add(theme::ghost_button(p, "Browse"))
-                            .on_hover_text("Choose the background audio file")
+                            .add(theme::ghost_button(p, t!(lang, "Browse")))
+                            .on_hover_text(t!(lang, "Choose the background audio file"))
                             .clicked()
                         {
-                            if let Some(file) =
-                                dialogs::pick_audio("Choose the background audio file")
-                            {
+                            if let Some(file) = dialogs::pick_audio(
+                                t!(lang, "Choose the background audio file"),
+                                t!(lang, "Audio"),
+                            ) {
                                 self.background_path = file.display().to_string();
                             }
                         }
                     });
                     ui.add(
                         egui::Slider::new(&mut self.settings.background_volume, 0.0..=1.0)
-                            .text("Volume")
+                            .text(t!(lang, "Volume"))
                             .max_decimals(2)
                             .trailing_fill(true),
                     );
@@ -1687,17 +1789,49 @@ impl StudioApp {
                 theme::panel_frame(ui).show(ui, |ui| {
                     ui.set_min_width(form_width);
                     ui.set_max_width(form_width);
-                    ui.label(theme::display("Appearance", 19.0).color(p.ink));
+                    ui.label(theme::display(t!(lang, "Appearance"), 19.0).color(p.ink));
                     theme::hairline(ui);
                     ui.horizontal(|ui| {
-                        ui.label(theme::mono("Theme").color(p.muted).size(12.0));
-                        self.theme_choice(ui, p, Theme::System, "System");
-                        self.theme_choice(ui, p, Theme::Light, "Light");
-                        self.theme_choice(ui, p, Theme::Dark, "Dark");
+                        ui.label(theme::mono(t!(lang, "Theme")).color(p.muted).size(12.0));
+                        self.theme_choice(ui, p, Theme::System, t!(lang, "System"));
+                        self.theme_choice(ui, p, Theme::Light, t!(lang, "Light"));
+                        self.theme_choice(ui, p, Theme::Dark, t!(lang, "Dark"));
+                    });
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        let label =
+                            ui.label(theme::mono(t!(lang, "Language")).color(p.muted).size(12.0));
+                        let automatic = tf!(
+                            lang,
+                            "Automatic ({})",
+                            self.settings.language.resolved().native_name()
+                        );
+                        let selected = match self.settings.language {
+                            Language::System => automatic.clone(),
+                            other => other.native_name().to_owned(),
+                        };
+                        let combo = egui::ComboBox::from_id_salt("settings-language")
+                            .selected_text(theme::mono(selected).color(p.ink))
+                            .width(220.0)
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(
+                                    &mut self.settings.language,
+                                    Language::System,
+                                    &automatic,
+                                );
+                                for language in Language::ALL {
+                                    ui.selectable_value(
+                                        &mut self.settings.language,
+                                        language,
+                                        language.native_name(),
+                                    );
+                                }
+                            });
+                        combo.response.labelled_by(label.id);
                     });
                     ui.label(
                         theme::body(
-                            "Theme changes preview immediately; Save settings persists it.",
+                            t!(lang, "Theme changes preview immediately; Save settings persists it."),
                         )
                         .color(p.muted)
                         .size(13.0),
@@ -1708,10 +1842,11 @@ impl StudioApp {
                 theme::panel_frame(ui).show(ui, |ui| {
                     ui.set_min_width(form_width);
                     ui.set_max_width(form_width);
-                    ui.label(theme::display("Updates", 19.0).color(p.ink));
+                    ui.label(theme::display(t!(lang, "Updates"), 19.0).color(p.ink));
                     theme::hairline(ui);
                     ui.label(
-                        theme::body(format!(
+                        theme::body(tf!(
+                            lang,
                             "Aurea Studio {}. Releases come from GitHub and are verified with SHA256SUMS before installing.",
                             env!("CARGO_PKG_VERSION")
                         ))
@@ -1738,15 +1873,18 @@ impl StudioApp {
                         ui.add_space(4.0);
                         if info.available {
                             ui.label(
-                                theme::body(format!(
+                                theme::body(tf!(
+                                    lang,
                                     "Version {} is available (running {}).",
-                                    info.latest, info.current
+                                    info.latest,
+                                    info.current
                                 ))
                                 .color(p.ink),
                             );
                         } else {
                             ui.label(
-                                theme::body(format!(
+                                theme::body(tf!(
+                                    lang,
                                     "You are on the latest version ({}).",
                                     info.current
                                 ))
@@ -1757,8 +1895,10 @@ impl StudioApp {
                     if let Some(version) = &update_installed {
                         ui.add_space(4.0);
                         ui.label(
-                            theme::body(format!(
-                                "Version {version} installed. Restart Aurea Studio to use it."
+                            theme::body(tf!(
+                                lang,
+                                "Version {} installed. Restart Aurea Studio to use it.",
+                                version
                             ))
                             .color(p.success),
                         );
@@ -1768,9 +1908,9 @@ impl StudioApp {
                         if ui
                             .add_enabled(
                                 !busy,
-                                theme::primary_button(p, "Check for updates"),
+                                theme::primary_button(p, t!(lang, "Check for updates")),
                             )
-                            .on_hover_text("Compare with the latest GitHub release")
+                            .on_hover_text(t!(lang, "Compare with the latest GitHub release"))
                             .clicked()
                         {
                             self.apply(Action::CheckUpdate);
@@ -1783,11 +1923,11 @@ impl StudioApp {
                                         !busy,
                                         theme::ghost_button(
                                             p,
-                                            format!("Install {}", info.latest),
+                                            tf!(lang, "Install {}", info.latest),
                                         ),
                                     )
                                     .on_hover_text(
-                                        "Download, verify and install the release automatically",
+                                        t!(lang, "Download, verify and install the release automatically"),
                                     )
                                     .clicked()
                                 {
@@ -1797,8 +1937,8 @@ impl StudioApp {
                         }
                         if update_installed.is_some()
                             && ui
-                                .add(theme::ghost_button(p, "Restart now"))
-                                .on_hover_text("Relaunch Aurea Studio with the updated version")
+                                .add(theme::ghost_button(p, t!(lang, "Restart now")))
+                                .on_hover_text(t!(lang, "Relaunch Aurea Studio with the updated version"))
                                 .clicked()
                         {
                             let root = self.model.workspace.root().to_path_buf();
@@ -1817,13 +1957,16 @@ impl StudioApp {
                                         .ctx()
                                         .send_viewport_cmd(egui::ViewportCommand::Close),
                                     Err(error) => {
-                                        self.model.status =
-                                            format!("Cannot restart Aurea Studio: {error}");
+                                        self.model.status = tf!(
+                                            lang,
+                                            "Cannot restart Aurea Studio: {}",
+                                            error
+                                        );
                                     }
                                 },
                                 None => {
                                     self.model.status =
-                                        "Cannot locate the executable to restart".to_owned();
+                                        t!(lang, "Cannot locate the executable to restart").to_owned();
                                 }
                             }
                         }
@@ -1833,6 +1976,7 @@ impl StudioApp {
     }
 
     fn apply_appearance(&mut self, context: &egui::Context) {
+        self.lang = self.settings.language.resolved();
         let dark = match self.settings.theme {
             Theme::Light => false,
             Theme::Dark => true,
@@ -1846,27 +1990,38 @@ impl StudioApp {
     }
 
     fn jobs(&mut self, ui: &mut egui::Ui) {
+        let lang = self.lang;
         let p = theme::current(ui);
         let jobs = self.model.jobs.clone();
         let books = self.model.books.clone();
         let meta = match jobs.len() {
-            1 => "1 run".to_owned(),
-            count => format!("{count} runs"),
+            1 => t!(lang, "1 run").to_owned(),
+            count => tf!(lang, "{} runs", count),
         };
-        screen_header(ui, "Press log", &meta);
+        screen_header(ui, t!(lang, "Press log"), &meta);
         ui.label(
-            theme::body("Resumable runs: the last completed chapter stays cached.").color(p.muted),
+            theme::body(t!(
+                lang,
+                "Resumable runs: the last completed chapter stays cached."
+            ))
+            .color(p.muted),
         );
         ui.add_space(8.0);
         if jobs.is_empty() {
             theme::panel_frame(ui).show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
-                ui.label(theme::display("No presses yet", 24.0).color(p.ink));
+                ui.label(theme::display(t!(lang, "No presses yet"), 24.0).color(p.ink));
                 ui.label(
-                    theme::body("Convert a book from the Library and its run will appear here.")
-                        .color(p.muted),
+                    theme::body(t!(
+                        lang,
+                        "Convert a book from the Library and its run will appear here."
+                    ))
+                    .color(p.muted),
                 );
-                if ui.add(theme::primary_button(p, "Go to library")).clicked() {
+                if ui
+                    .add(theme::primary_button(p, t!(lang, "Go to library")))
+                    .clicked()
+                {
                     self.tab = Tab::Library;
                 }
             });
@@ -1885,12 +2040,12 @@ impl StudioApp {
                             .map(|book| book.title.clone())
                             .unwrap_or_else(|| job.book_id.to_string());
                         let (status_label, status_color) = match job.status {
-                            aurea_core::JobStatus::Completed => ("Completed", p.success),
-                            aurea_core::JobStatus::Failed => ("Failed", p.error),
-                            aurea_core::JobStatus::Paused => ("Paused", p.warning),
-                            aurea_core::JobStatus::Queued => ("Queued", p.primary),
-                            aurea_core::JobStatus::Running => ("Running", p.primary),
-                            aurea_core::JobStatus::Cancelled => ("Cancelled", p.muted),
+                            aurea_core::JobStatus::Completed => (t!(lang, "Completed"), p.success),
+                            aurea_core::JobStatus::Failed => (t!(lang, "Failed"), p.error),
+                            aurea_core::JobStatus::Paused => (t!(lang, "Paused"), p.warning),
+                            aurea_core::JobStatus::Queued => (t!(lang, "Queued"), p.primary),
+                            aurea_core::JobStatus::Running => (t!(lang, "Running"), p.primary),
+                            aurea_core::JobStatus::Cancelled => (t!(lang, "Cancelled"), p.muted),
                         };
                         ui.horizontal(|ui| {
                             ui.label(
@@ -1908,7 +2063,7 @@ impl StudioApp {
                                         .color(p.muted)
                                         .size(12.0),
                                 )
-                                .on_hover_text(format!("Job {}", job.id));
+                                .on_hover_text(tf!(lang, "Job {}", job.id));
                             });
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
@@ -1952,7 +2107,7 @@ fn screen_header(ui: &mut egui::Ui, title: &str, meta: &str) {
     ui.add_space(4.0);
 }
 
-fn empty_press_art(ui: &mut egui::Ui, p: &theme::Palette) {
+fn empty_press_art(ui: &mut egui::Ui, p: &theme::Palette, lang: Language) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(250.0, 180.0), egui::Sense::hover());
     let painter = ui.painter().with_clip_rect(rect);
     let face =
@@ -1979,7 +2134,7 @@ fn empty_press_art(ui: &mut egui::Ui, p: &theme::Palette) {
     painter.text(
         face.min + egui::vec2(14.0, 44.0),
         egui::Align2::LEFT_TOP,
-        "Untitled\npress run",
+        t!(lang, "Untitled\npress run"),
         egui::FontId::new(24.0, theme::heading_family()),
         p.inverse_ink,
     );
@@ -1996,7 +2151,7 @@ fn empty_press_art(ui: &mut egui::Ui, p: &theme::Palette) {
     }
 }
 
-fn draw_waveform(ui: &mut egui::Ui, p: &theme::Palette, waveform: &Waveform) {
+fn draw_waveform(ui: &mut egui::Ui, p: &theme::Palette, waveform: &Waveform, lang: Language) {
     let (rect, _) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 86.0), egui::Sense::hover());
     let painter = ui.painter().with_clip_rect(rect);
@@ -2010,10 +2165,11 @@ fn draw_waveform(ui: &mut egui::Ui, p: &theme::Palette, waveform: &Waveform) {
     painter.text(
         rect.min + egui::vec2(8.0, 5.0),
         egui::Align2::LEFT_TOP,
-        format!(
-            "Peak waveform · {} bars · {:.1} min",
+        tf!(
+            lang,
+            "Peak waveform · {} bars · {} min",
             waveform.buckets.len(),
-            waveform.duration_ms as f64 / 60_000.0
+            format!("{:.1}", waveform.duration_ms as f64 / 60_000.0)
         ),
         egui::FontId::new(12.0, theme::mono_family()),
         p.muted,
@@ -2060,6 +2216,7 @@ impl eframe::App for StudioApp {
 impl StudioApp {
     fn render(&mut self, ui: &mut egui::Ui) {
         self.apply_appearance(ui.ctx());
+        let lang = self.lang;
         self.poll_conversion(ui.ctx());
         self.poll_tasks(ui.ctx());
 
@@ -2087,8 +2244,15 @@ impl StudioApp {
                         .stroke(Stroke::new(2.0, p.border))
                         .inner_margin(egui::Margin::symmetric(28, 18))
                         .show(ui, |ui| {
-                            ui.label(theme::display("Drop to import", 30.0).color(p.on_primary));
-                            ui.label(theme::mono("EPUB or PDF").color(p.on_primary).size(12.0));
+                            ui.label(
+                                theme::display(t!(lang, "Drop to import"), 30.0)
+                                    .color(p.on_primary),
+                            );
+                            ui.label(
+                                theme::mono(t!(lang, "EPUB or PDF"))
+                                    .color(p.on_primary)
+                                    .size(12.0),
+                            );
                         });
                 });
         }
@@ -2116,6 +2280,7 @@ impl StudioApp {
     }
 
     fn editor_window(&mut self, context: &egui::Context) {
+        let lang = self.lang;
         if !self.editor.open {
             return;
         }
@@ -2137,7 +2302,7 @@ impl StudioApp {
         let mut open = self.editor.open;
         let mut event = None;
         let p = theme::current_ui(context);
-        egui::Window::new(format!("Proofing desk · {}", book.title))
+        egui::Window::new(tf!(lang, "Proofing desk · {}", book.title))
             .open(&mut open)
             .default_size([980.0, 640.0])
             .min_size([680.0, 440.0])
@@ -2145,12 +2310,13 @@ impl StudioApp {
             .collapsible(false)
             .frame(theme::window_frame(p))
             .show(context, |ui| {
-                event = self.editor.show(ui, &workspace, &book);
+                event = self.editor.show(ui, &workspace, &book, lang);
             });
         self.editor.open = open;
         match event {
             Some(EditorEvent::Saved) => {
-                self.model.status = "Text saved; unchanged chapters will be reused".to_owned();
+                self.model.status =
+                    t!(lang, "Text saved; unchanged chapters will be reused").to_owned();
                 if let Err(error) = self.model.refresh() {
                     self.model.status = error.to_string();
                 }

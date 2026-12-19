@@ -5,7 +5,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use aurea_core::{CoreError, Id};
-use aurea_pipeline::{convert, ConvertRequest, PipelinePaths, Progress, Workspace};
+use aurea_pipeline::{convert, ConvertRequest, Language, PipelinePaths, Progress, Workspace};
+
+use crate::i18n::{t, tf};
 
 /// Snapshot of a background conversion for rendering.
 #[derive(Debug, Clone, Default)]
@@ -56,10 +58,11 @@ pub fn start(
     force: bool,
     background: Option<PathBuf>,
     background_volume: f32,
+    lang: Language,
 ) -> ConvertHandle {
     let state = Arc::new(Mutex::new(ConvertState {
         running: true,
-        message: "starting".to_owned(),
+        message: t!(lang, "starting").to_owned(),
         ..ConvertState::default()
     }));
     let cancel = Arc::new(AtomicBool::new(false));
@@ -76,17 +79,18 @@ pub fn start(
         background_volume,
     };
     std::thread::spawn(move || {
-        let result = run_conversion(&workspace, job, &thread_cancel, &thread_state);
+        let result = run_conversion(&workspace, job, &thread_cancel, &thread_state, lang);
         if let Ok(mut state) = thread_state.lock() {
             state.running = false;
             state.message = match &result {
-                Ok(outcome) => format!(
-                    "Done: {} chapters, {:.1} min in {}",
+                Ok(outcome) => tf!(
+                    lang,
+                    "Done: {} chapters, {} min in {}",
                     outcome.chapters,
-                    outcome.duration_ms as f64 / 60_000.0,
+                    format!("{:.1}", outcome.duration_ms as f64 / 60_000.0),
                     outcome.output_dir.display()
                 ),
-                Err(error) => format!("Failed: {error}"),
+                Err(error) => tf!(lang, "Failed: {}", error),
             };
             if result.is_ok() {
                 state.fraction = 1.0;
@@ -113,6 +117,7 @@ fn run_conversion(
     job: ConversionJob,
     cancel: &Arc<AtomicBool>,
     state: &Arc<Mutex<ConvertState>>,
+    lang: Language,
 ) -> Result<ConvertOutcome, String> {
     let mut store = workspace.open_store().map_err(|error| error.to_string())?;
     let paths = PipelinePaths {
@@ -142,7 +147,7 @@ fn run_conversion(
                     voice,
                     output_dir,
                 } => {
-                    state.message = format!("Converting {title} with {voice}");
+                    state.message = tf!(lang, "Converting {} with {}", title, voice);
                     state.fraction = 0.0;
                     state.output_dir = Some(output_dir);
                 }
@@ -154,9 +159,14 @@ fn run_conversion(
                     ..
                 } => {
                     state.fraction = position as f32 / total.max(1) as f32;
-                    state.message = format!(
-                        "chapter {position}/{total}: {title}{}",
-                        if reused { " (reused)" } else { "" }
+                    let reused_suffix = if reused { t!(lang, " (reused)") } else { "" };
+                    state.message = tf!(
+                        lang,
+                        "chapter {}/{}: {}{}",
+                        position,
+                        total,
+                        title,
+                        reused_suffix
                     );
                 }
             }
@@ -164,7 +174,7 @@ fn run_conversion(
     };
     let summary = convert(&mut store, &paths, &request, &mut on_progress).map_err(|error| {
         if matches!(error, CoreError::Cancelled) {
-            "cancelled".to_owned()
+            t!(lang, "cancelled").to_owned()
         } else {
             error.to_string()
         }

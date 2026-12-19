@@ -10,9 +10,11 @@ use aurea_pipeline::audiobook::{export_audiobook, AudioFormat, AudiobookSummary}
 use aurea_pipeline::export::{bundle_dir, export_to_folder, ExportSummary};
 use aurea_pipeline::update::{self, UpdateInfo, UpdateProgress};
 use aurea_pipeline::waveform::{load_or_build, Waveform, DEFAULT_BUCKETS};
-use aurea_pipeline::{record_voice, Workspace};
+use aurea_pipeline::{record_voice, Language, Workspace};
 use aurea_tts::{inspect_voice, PiperSynthesizer, PiperVoice, Synthesizer, VoiceInfo};
 use aurea_voices::{preview_phrase, CatalogEntry, DownloadProgress, VoiceCatalog};
+
+use crate::i18n::{t, tf};
 
 /// The useful payload of a finished background task.
 #[derive(Debug, Clone)]
@@ -51,18 +53,28 @@ impl TaskHandle {
     }
 }
 
-pub fn start_catalog(workspace: Workspace, refresh: bool) -> TaskHandle {
-    spawn("loading the voice catalog", move |_state| {
+pub fn start_catalog(workspace: Workspace, refresh: bool, lang: Language) -> TaskHandle {
+    spawn(lang, "loading the voice catalog", move |_state| {
         let catalog = VoiceCatalog::load(&workspace.voices_dir(), refresh)
             .map_err(|error| error.to_string())?;
         Ok(TaskOutcome::Catalog(catalog))
     })
 }
 
-pub fn start_voice_download(workspace: Workspace, entry: CatalogEntry) -> TaskHandle {
-    spawn("downloading voice", move |state| {
+pub fn start_voice_download(
+    workspace: Workspace,
+    entry: CatalogEntry,
+    lang: Language,
+) -> TaskHandle {
+    spawn(lang, "downloading voice", move |state| {
         let mut on_progress = |progress: DownloadProgress| {
-            set_progress(&state, progress.received, progress.total, &progress.message);
+            set_progress(
+                &state,
+                lang,
+                progress.received,
+                progress.total,
+                &progress.message,
+            );
         };
         let info = aurea_voices::download_voice(&workspace.voices_dir(), &entry, &mut on_progress)
             .map_err(|error| error.to_string())?;
@@ -72,15 +84,25 @@ pub fn start_voice_download(workspace: Workspace, entry: CatalogEntry) -> TaskHa
 }
 
 /// Downloads the voice if needed, synthesizes a short sample and plays it.
-pub fn start_voice_preview(workspace: Workspace, entry: CatalogEntry) -> TaskHandle {
-    spawn("preparing voice preview", move |state| {
+pub fn start_voice_preview(
+    workspace: Workspace,
+    entry: CatalogEntry,
+    lang: Language,
+) -> TaskHandle {
+    spawn(lang, "preparing voice preview", move |state| {
         let phrase = preview_phrase(&entry.language);
         let directory = workspace.voices_dir().join(&entry.key);
         let info = if directory.is_dir() {
             inspect_voice(&directory).map_err(|error| error.to_string())?
         } else {
             let mut on_progress = |progress: DownloadProgress| {
-                set_progress(&state, progress.received, progress.total, &progress.message);
+                set_progress(
+                    &state,
+                    lang,
+                    progress.received,
+                    progress.total,
+                    &progress.message,
+                );
             };
             let info =
                 aurea_voices::download_voice(&workspace.voices_dir(), &entry, &mut on_progress)
@@ -89,7 +111,11 @@ pub fn start_voice_preview(workspace: Workspace, entry: CatalogEntry) -> TaskHan
             info
         };
         let piper = aurea_voices::resolve_piper(&workspace.bin_dir()).map_err(|_| {
-            "Piper is not installed; install it from the Voices tab to preview voices".to_owned()
+            t!(
+                lang,
+                "Piper is not installed; install it from the Voices tab to preview voices"
+            )
+            .to_owned()
         })?;
         let voice = PiperVoice::open(&info.path).map_err(|error| error.to_string())?;
         let synthesizer = PiperSynthesizer::new(voice, piper);
@@ -100,15 +126,15 @@ pub fn start_voice_preview(workspace: Workspace, entry: CatalogEntry) -> TaskHan
             .synthesize(phrase, &output, 1.0)
             .map_err(|error| error.to_string())?;
         if let Ok(mut state) = state.lock() {
-            state.message = "playing preview".to_owned();
+            state.message = t!(lang, "playing preview").to_owned();
             state.fraction = 1.0;
         }
-        play_preview(&output).map_err(|error| error.to_string())?;
+        play_preview(&output, lang).map_err(|error| error.to_string())?;
         Ok(TaskOutcome::Preview { voice_id: info.id })
     })
 }
 
-fn play_preview(path: &Path) -> Result<(), CoreError> {
+fn play_preview(path: &Path, lang: Language) -> Result<(), CoreError> {
     let (program, args): (PathBuf, Vec<&str>) = if let Ok(ffplay) = aurea_tts::find_binary("ffplay")
     {
         (ffplay, vec!["-nodisp", "-autoexit", "-loglevel", "quiet"])
@@ -116,7 +142,11 @@ fn play_preview(path: &Path) -> Result<(), CoreError> {
         (PathBuf::from("afplay"), Vec::new())
     } else {
         return Err(CoreError::MissingDependency(
-            "ffplay is not available; install FFmpeg to preview voices".to_owned(),
+            t!(
+                lang,
+                "ffplay is not available; install FFmpeg to preview voices"
+            )
+            .to_owned(),
         ));
     };
     let status = Command::new(&program)
@@ -127,13 +157,16 @@ fn play_preview(path: &Path) -> Result<(), CoreError> {
         .stderr(Stdio::null())
         .status()
         .map_err(|error| {
-            CoreError::MissingDependency(format!(
-                "cannot play the preview with {}: {error}",
-                program.display()
+            CoreError::MissingDependency(tf!(
+                lang,
+                "cannot play the preview with {}: {}",
+                program.display(),
+                error
             ))
         })?;
     if !status.success() {
-        return Err(CoreError::Audio(format!(
+        return Err(CoreError::Audio(tf!(
+            lang,
             "{} could not play the preview",
             program.display()
         )));
@@ -142,18 +175,18 @@ fn play_preview(path: &Path) -> Result<(), CoreError> {
 }
 
 /// Checks the latest GitHub release without installing it.
-pub fn start_update_check() -> TaskHandle {
-    spawn("checking for updates", move |_state| {
+pub fn start_update_check(lang: Language) -> TaskHandle {
+    spawn(lang, "checking for updates", move |_state| {
         let info = update::check().map_err(|error| error.to_string())?;
         Ok(TaskOutcome::UpdateChecked(info))
     })
 }
 
 /// Downloads, verifies and installs the release described by `info`.
-pub fn start_update_install(info: UpdateInfo) -> TaskHandle {
-    spawn("downloading update", move |state| {
+pub fn start_update_install(info: UpdateInfo, lang: Language) -> TaskHandle {
+    spawn(lang, "downloading update", move |state| {
         let mut on_progress = |progress: UpdateProgress| {
-            set_update_progress(&state, &progress);
+            set_update_progress(&state, lang, &progress);
         };
         update::install(&info, &mut on_progress).map_err(|error| error.to_string())?;
         Ok(TaskOutcome::UpdateInstalled {
@@ -162,30 +195,42 @@ pub fn start_update_install(info: UpdateInfo) -> TaskHandle {
     })
 }
 
-fn set_update_progress(state: &Arc<Mutex<TaskState>>, progress: &UpdateProgress) {
+fn set_update_progress(state: &Arc<Mutex<TaskState>>, lang: Language, progress: &UpdateProgress) {
     if let Ok(mut state) = state.lock() {
         state.fraction = if progress.total == 0 {
             0.0
         } else {
             (progress.received as f32 / progress.total as f32).clamp(0.0, 1.0)
         };
+        let label = match progress.message.as_str() {
+            "downloading update" => t!(lang, "downloading update").to_owned(),
+            "verifying update" => t!(lang, "verifying update").to_owned(),
+            "installing update" => t!(lang, "installing update").to_owned(),
+            other => localize_progress(lang, other),
+        };
         state.message = if progress.total != 0 && progress.message == "downloading update" {
             format!(
                 "{}: {:.1} / {:.1} MB",
-                progress.message,
+                label,
                 progress.received as f64 / 1_000_000.0,
                 progress.total as f64 / 1_000_000.0
             )
         } else {
-            progress.message.clone()
+            label
         };
     }
 }
 
-pub fn start_piper_install(workspace: Workspace, force: bool) -> TaskHandle {
-    spawn("downloading the Piper runtime", move |state| {
+pub fn start_piper_install(workspace: Workspace, force: bool, lang: Language) -> TaskHandle {
+    spawn(lang, "downloading the Piper runtime", move |state| {
         let mut on_progress = |progress: DownloadProgress| {
-            set_progress(&state, progress.received, progress.total, &progress.message);
+            set_progress(
+                &state,
+                lang,
+                progress.received,
+                progress.total,
+                &progress.message,
+            );
         };
         let binary = aurea_voices::install_piper(&workspace.bin_dir(), force, &mut on_progress)
             .map_err(|error| error.to_string())?;
@@ -194,8 +239,13 @@ pub fn start_piper_install(workspace: Workspace, force: bool) -> TaskHandle {
 }
 
 /// Builds or refreshes the peak waveform of a converted bundle.
-pub fn start_waveform(workspace: Workspace, book_id: Id, refresh: bool) -> TaskHandle {
-    spawn("analyzing waveform", move |_state| {
+pub fn start_waveform(
+    workspace: Workspace,
+    book_id: Id,
+    refresh: bool,
+    lang: Language,
+) -> TaskHandle {
+    spawn(lang, "analyzing waveform", move |_state| {
         let store = workspace
             .open_store_read_only()
             .map_err(|error| error.to_string())?;
@@ -209,6 +259,7 @@ pub fn start_waveform(workspace: Workspace, book_id: Id, refresh: bool) -> TaskH
 }
 
 /// Exports a converted bundle to a folder or a zip.
+#[allow(clippy::too_many_arguments)]
 pub fn start_export(
     workspace: Workspace,
     book_id: Id,
@@ -217,8 +268,9 @@ pub fn start_export(
     force: bool,
     android: bool,
     format: Option<AudioFormat>,
+    lang: Language,
 ) -> TaskHandle {
-    spawn("exporting the bundle", move |_state| {
+    spawn(lang, "exporting the bundle", move |_state| {
         let store = workspace
             .open_store_read_only()
             .map_err(|error| error.to_string())?;
@@ -251,13 +303,13 @@ pub fn start_export(
     })
 }
 
-fn spawn<F>(initial: &str, work: F) -> TaskHandle
+fn spawn<F>(lang: Language, initial: &'static str, work: F) -> TaskHandle
 where
     F: FnOnce(Arc<Mutex<TaskState>>) -> Result<TaskOutcome, String> + Send + 'static,
 {
     let state = Arc::new(Mutex::new(TaskState {
         running: true,
-        message: initial.to_owned(),
+        message: t!(lang, initial).to_owned(),
         ..TaskState::default()
     }));
     let thread_state = Arc::clone(&state);
@@ -267,31 +319,43 @@ where
             state.running = false;
             if result.is_ok() {
                 state.fraction = 1.0;
-                state.message = "Done".to_owned();
-            } else {
-                state.message = match &result {
-                    Ok(_) => "Done".to_owned(),
-                    Err(error) => format!("Failed: {error}"),
-                };
             }
+            state.message = match &result {
+                Ok(_) => t!(lang, "Done").to_owned(),
+                Err(error) => tf!(lang, "Failed: {}", error),
+            };
             state.outcome = Some(result);
         }
     });
     TaskHandle { state }
 }
 
-fn set_progress(state: &Arc<Mutex<TaskState>>, received: u64, total: u64, message: &str) {
+fn set_progress(
+    state: &Arc<Mutex<TaskState>>,
+    lang: Language,
+    received: u64,
+    total: u64,
+    message: &str,
+) {
     if let Ok(mut state) = state.lock() {
         state.fraction = if total == 0 {
             0.0
         } else {
             received as f32 / total as f32
         };
+        let label = localize_progress(lang, message);
         state.message = format!(
             "{}: {:.1} / {:.1} MB",
-            message,
+            label,
             received as f64 / 1_000_000.0,
             total as f64 / 1_000_000.0
         );
+    }
+}
+
+fn localize_progress(lang: Language, message: &str) -> String {
+    match message.strip_prefix("downloading ") {
+        Some(rest) => tf!(lang, "downloading {}", rest),
+        None => message.to_owned(),
     }
 }
