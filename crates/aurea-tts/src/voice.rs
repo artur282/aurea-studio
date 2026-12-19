@@ -133,6 +133,7 @@ impl PiperVoice {
     pub fn open(dir: &Path) -> Result<Self, CoreError> {
         let model = find_model(dir)?;
         let config = config_for(dir, &model)?;
+        let config = bundled_piper_config(&config)?;
         let name = dir
             .file_name()
             .and_then(|name| name.to_str())
@@ -148,6 +149,102 @@ impl PiperVoice {
     pub fn sample_rate(&self) -> Result<u32, CoreError> {
         read_sample_rate(&self.config)
     }
+}
+
+/// Returns a config path the bundled Piper 1.2.0 can load.
+///
+/// Newer voices use `vowel_clusters` and list diphthongs such as `aɪ` as
+/// multi-codepoint keys. Piper 1.2.0 rejects any phoneme key that is not one
+/// codepoint, so we keep a sanitized copy beside the original config and pass
+/// that copy to Piper.
+fn bundled_piper_config(config: &Path) -> Result<PathBuf, CoreError> {
+    let bytes = std::fs::read(config)
+        .map_err(|error| CoreError::Io(format!("cannot read {}: {error}", config.display())))?;
+    let mut value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|error| {
+        CoreError::InvalidInput(format!(
+            "invalid voice config {}: {error}",
+            config.display()
+        ))
+    })?;
+    if !sanitize_config_for_bundled_piper(&mut value) {
+        return Ok(config.to_path_buf());
+    }
+    let sanitized = serde_json::to_vec(&value).map_err(|error| {
+        CoreError::InvalidInput(format!(
+            "cannot serialize voice config {}: {error}",
+            config.display()
+        ))
+    })?;
+    let sidecar = config.with_extension("compat.json");
+    if std::fs::read(&sidecar).ok().as_deref() == Some(sanitized.as_slice()) {
+        return Ok(sidecar);
+    }
+    write_config_atomically(&sidecar, &sanitized)?;
+    Ok(sidecar)
+}
+
+fn sanitize_config_for_bundled_piper(value: &mut serde_json::Value) -> bool {
+    let mut changed = false;
+    if let Some(serde_json::Value::Object(map)) = value.get_mut("phoneme_id_map") {
+        let before = map.len();
+        map.retain(|key, _| key.chars().count() == 1);
+        changed |= map.len() != before;
+    }
+    if let Some(serde_json::Value::Object(map)) = value.get_mut("phoneme_map") {
+        let before = map.len();
+        map.retain(|key, targets| {
+            key.chars().count() == 1
+                && targets.as_array().is_some_and(|targets| {
+                    targets.iter().all(|target| {
+                        target
+                            .as_str()
+                            .is_some_and(|text| text.chars().count() == 1)
+                    })
+                })
+        });
+        changed |= map.len() != before;
+    }
+    if let Some(silence) = value
+        .get_mut("inference")
+        .and_then(|inference| inference.get_mut("phoneme_silence"))
+        .and_then(|silence| silence.as_object_mut())
+    {
+        let before = silence.len();
+        silence.retain(|key, _| key.chars().count() == 1);
+        changed |= silence.len() != before;
+    }
+    changed
+}
+
+fn write_config_atomically(path: &Path, contents: &[u8]) -> Result<(), CoreError> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("config.json");
+    let temporary = parent.join(format!(
+        ".{name}.{}.{}.tmp",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::write(&temporary, contents)
+        .map_err(|error| CoreError::Io(format!("cannot write {}: {error}", temporary.display())))?;
+    #[cfg(windows)]
+    let _ = std::fs::remove_file(path);
+    if let Err(error) = std::fs::rename(&temporary, path) {
+        let _ = std::fs::remove_file(&temporary);
+        if std::fs::read(path).ok().as_deref() == Some(contents) {
+            return Ok(());
+        }
+        return Err(CoreError::Io(format!(
+            "cannot write {}: {error}",
+            path.display()
+        )));
+    }
+    Ok(())
 }
 
 fn find_model(dir: &Path) -> Result<PathBuf, CoreError> {
