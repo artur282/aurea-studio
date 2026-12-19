@@ -10,6 +10,7 @@ pub mod audiobook;
 pub mod export;
 pub mod services;
 pub mod settings;
+pub mod update;
 pub mod waveform;
 pub mod workspace;
 

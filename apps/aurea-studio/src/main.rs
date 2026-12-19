@@ -38,6 +38,11 @@ enum UpdateCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Download, verify and install the latest GitHub release.
+    Install {
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -151,7 +156,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Check the latest published release without installing it.
+    /// Check for updates or install the latest release.
     Update {
         #[command(subcommand)]
         command: UpdateCommand,
@@ -587,10 +592,11 @@ async fn run(cli: Cli) -> Result<(), CliError> {
             )?;
             Ok(())
         }
-        Command::Update {
-            command: UpdateCommand::Check { json },
-        } => {
-            commands::update::check(json)?;
+        Command::Update { command } => {
+            match command {
+                UpdateCommand::Check { json } => commands::update::check(json)?,
+                UpdateCommand::Install { json } => commands::update::install(json)?,
+            }
             Ok(())
         }
         Command::Batch {

@@ -566,10 +566,13 @@ dependencies = [
  "aurea-store",
  "aurea-tts",
  "aurea-voices",
+ "flate2",
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "tar",
  "tempfile",
+ "ureq",
  "zip",
 ]
 

@@ -5,6 +5,7 @@ use eframe::egui;
 use eframe::egui::Stroke;
 
 use aurea_core::{Book, CoreError};
+use aurea_pipeline::update::UpdateInfo;
 use aurea_pipeline::waveform::Waveform;
 use aurea_pipeline::{Settings, Theme, Workspace};
 use aurea_tts::VoiceInfo;
@@ -17,8 +18,8 @@ use crate::convert::{start, ConvertHandle};
 use crate::cover;
 use crate::dialogs;
 use crate::downloads::{
-    start_catalog, start_export, start_piper_install, start_voice_download, start_voice_preview,
-    start_waveform, TaskHandle, TaskOutcome,
+    start_catalog, start_export, start_piper_install, start_update_check, start_update_install,
+    start_voice_download, start_voice_preview, start_waveform, TaskHandle, TaskOutcome,
 };
 use crate::editor::{ChapterEditor, EditorEvent};
 use crate::model::UiModel;
@@ -86,6 +87,8 @@ enum Action {
     },
     DownloadVoice(CatalogEntry),
     PreviewVoice(CatalogEntry),
+    CheckUpdate,
+    InstallUpdate(UpdateInfo),
     InstallPiper,
     Export {
         book_id: String,
@@ -115,6 +118,8 @@ struct StudioApp {
     catalog_search: String,
     catalog_language: Option<String>,
     catalog_reported: bool,
+    update_info: Option<UpdateInfo>,
+    update_installed: Option<String>,
     export_path: String,
     export_android: bool,
     export_format: Option<AudioFormat>,
@@ -202,6 +207,8 @@ impl StudioApp {
             catalog_search: String::new(),
             catalog_language: None,
             catalog_reported: false,
+            update_info: None,
+            update_installed: None,
         }
     }
 
@@ -339,6 +346,19 @@ impl StudioApp {
                     self.catalog_reported = false;
                     self.catalog_task =
                         Some(start_voice_preview(self.model.workspace.clone(), entry));
+                }
+            }
+            Action::CheckUpdate => {
+                if self.catalog_task.is_none() {
+                    self.catalog_reported = false;
+                    self.update_info = None;
+                    self.catalog_task = Some(start_update_check());
+                }
+            }
+            Action::InstallUpdate(info) => {
+                if self.catalog_task.is_none() {
+                    self.catalog_reported = false;
+                    self.catalog_task = Some(start_update_install(info));
                 }
             }
             Action::InstallPiper => {
@@ -488,6 +508,22 @@ impl StudioApp {
                 if let Err(error) = self.model.refresh() {
                     self.model.status = error.to_string();
                 }
+            }
+            Some(Ok(TaskOutcome::UpdateChecked(info))) => {
+                self.model.status = if info.available {
+                    format!(
+                        "Aurea Studio {} is available (running {})",
+                        info.latest, info.current
+                    )
+                } else {
+                    format!("Aurea Studio {} is up to date", info.current)
+                };
+                self.update_info = Some(info);
+            }
+            Some(Ok(TaskOutcome::UpdateInstalled { version })) => {
+                self.model.status = format!("Updated to {version}; restart Aurea Studio to use it");
+                self.update_installed = Some(version);
+                self.update_info = None;
             }
             Some(Ok(TaskOutcome::Waveform { book_id, waveform })) => {
                 self.model.status = format!(
@@ -1466,6 +1502,10 @@ impl StudioApp {
         let pad = theme::PANEL_PAD;
         let root = self.model.workspace.root().to_path_buf();
         let installed = self.model.voices.clone();
+        let task = self.catalog_task.as_ref().map(|handle| handle.snapshot());
+        let busy = task.as_ref().is_some_and(|task| task.running);
+        let update_info = self.update_info.clone();
+        let update_installed = self.update_installed.clone();
 
         screen_header(
             ui,
@@ -1661,6 +1701,132 @@ impl StudioApp {
                         .color(p.muted)
                         .size(13.0),
                     );
+                });
+                ui.add_space(10.0);
+
+                theme::panel_frame(ui).show(ui, |ui| {
+                    ui.set_min_width(form_width);
+                    ui.set_max_width(form_width);
+                    ui.label(theme::display("Updates", 19.0).color(p.ink));
+                    theme::hairline(ui);
+                    ui.label(
+                        theme::body(format!(
+                            "Aurea Studio {}. Releases come from GitHub and are verified with SHA256SUMS before installing.",
+                            env!("CARGO_PKG_VERSION")
+                        ))
+                        .color(p.muted)
+                        .size(13.0),
+                    );
+                    if let Some(task) = &task {
+                        if task.running {
+                            ui.add_space(4.0);
+                            theme::segmented_meter(
+                                ui,
+                                task.fraction,
+                                ui.available_width(),
+                                24,
+                                p.accent,
+                                p.surface_high,
+                            );
+                            ui.label(
+                                theme::mono(task.message.clone()).color(p.muted).size(12.0),
+                            );
+                        }
+                    }
+                    if let Some(info) = &update_info {
+                        ui.add_space(4.0);
+                        if info.available {
+                            ui.label(
+                                theme::body(format!(
+                                    "Version {} is available (running {}).",
+                                    info.latest, info.current
+                                ))
+                                .color(p.ink),
+                            );
+                        } else {
+                            ui.label(
+                                theme::body(format!(
+                                    "You are on the latest version ({}).",
+                                    info.current
+                                ))
+                                .color(p.muted),
+                            );
+                        }
+                    }
+                    if let Some(version) = &update_installed {
+                        ui.add_space(4.0);
+                        ui.label(
+                            theme::body(format!(
+                                "Version {version} installed. Restart Aurea Studio to use it."
+                            ))
+                            .color(p.success),
+                        );
+                    }
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(
+                                !busy,
+                                theme::primary_button(p, "Check for updates"),
+                            )
+                            .on_hover_text("Compare with the latest GitHub release")
+                            .clicked()
+                        {
+                            self.apply(Action::CheckUpdate);
+                        }
+                        if let Some(info) = &update_info {
+                            if info.available {
+                                let info = info.clone();
+                                if ui
+                                    .add_enabled(
+                                        !busy,
+                                        theme::ghost_button(
+                                            p,
+                                            format!("Install {}", info.latest),
+                                        ),
+                                    )
+                                    .on_hover_text(
+                                        "Download, verify and install the release automatically",
+                                    )
+                                    .clicked()
+                                {
+                                    self.apply(Action::InstallUpdate(info));
+                                }
+                            }
+                        }
+                        if update_installed.is_some()
+                            && ui
+                                .add(theme::ghost_button(p, "Restart now"))
+                                .on_hover_text("Relaunch Aurea Studio with the updated version")
+                                .clicked()
+                        {
+                            let root = self.model.workspace.root().to_path_buf();
+                            let executable = std::env::var_os("APPIMAGE")
+                                .filter(|value| !value.is_empty())
+                                .map(PathBuf::from)
+                                .or_else(|| std::env::current_exe().ok());
+                            match executable {
+                                Some(executable) => match std::process::Command::new(executable)
+                                    .arg("--data-dir")
+                                    .arg(&root)
+                                    .arg("ui")
+                                    .spawn()
+                                {
+                                    Ok(_) => ui
+                                        .ctx()
+                                        .send_viewport_cmd(egui::ViewportCommand::Close),
+                                    Err(error) => {
+                                        self.model.status =
+                                            format!("Cannot restart Aurea Studio: {error}");
+                                    }
+                                },
+                                None => {
+                                    self.model.status =
+                                        "Cannot locate the executable to restart".to_owned();
+                                }
+                            }
+                        }
+                    });
                 });
             });
     }

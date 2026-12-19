@@ -8,6 +8,7 @@ use aurea_core::{CoreError, Id};
 use aurea_pipeline::android::export_android_sidecars;
 use aurea_pipeline::audiobook::{export_audiobook, AudioFormat, AudiobookSummary};
 use aurea_pipeline::export::{bundle_dir, export_to_folder, ExportSummary};
+use aurea_pipeline::update::{self, UpdateInfo, UpdateProgress};
 use aurea_pipeline::waveform::{load_or_build, Waveform, DEFAULT_BUCKETS};
 use aurea_pipeline::{record_voice, Workspace};
 use aurea_tts::{inspect_voice, PiperSynthesizer, PiperVoice, Synthesizer, VoiceInfo};
@@ -23,6 +24,8 @@ pub enum TaskOutcome {
     Audiobook(AudiobookSummary),
     Waveform { book_id: Id, waveform: Waveform },
     Preview { voice_id: String },
+    UpdateChecked(UpdateInfo),
+    UpdateInstalled { version: String },
 }
 
 /// Snapshot of a background task for rendering.
@@ -136,6 +139,47 @@ fn play_preview(path: &Path) -> Result<(), CoreError> {
         )));
     }
     Ok(())
+}
+
+/// Checks the latest GitHub release without installing it.
+pub fn start_update_check() -> TaskHandle {
+    spawn("checking for updates", move |_state| {
+        let info = update::check().map_err(|error| error.to_string())?;
+        Ok(TaskOutcome::UpdateChecked(info))
+    })
+}
+
+/// Downloads, verifies and installs the release described by `info`.
+pub fn start_update_install(info: UpdateInfo) -> TaskHandle {
+    spawn("downloading update", move |state| {
+        let mut on_progress = |progress: UpdateProgress| {
+            set_update_progress(&state, &progress);
+        };
+        update::install(&info, &mut on_progress).map_err(|error| error.to_string())?;
+        Ok(TaskOutcome::UpdateInstalled {
+            version: info.latest,
+        })
+    })
+}
+
+fn set_update_progress(state: &Arc<Mutex<TaskState>>, progress: &UpdateProgress) {
+    if let Ok(mut state) = state.lock() {
+        state.fraction = if progress.total == 0 {
+            0.0
+        } else {
+            (progress.received as f32 / progress.total as f32).clamp(0.0, 1.0)
+        };
+        state.message = if progress.total != 0 && progress.message == "downloading update" {
+            format!(
+                "{}: {:.1} / {:.1} MB",
+                progress.message,
+                progress.received as f64 / 1_000_000.0,
+                progress.total as f64 / 1_000_000.0
+            )
+        } else {
+            progress.message.clone()
+        };
+    }
 }
 
 pub fn start_piper_install(workspace: Workspace, force: bool) -> TaskHandle {
