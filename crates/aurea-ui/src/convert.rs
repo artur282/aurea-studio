@@ -13,6 +13,7 @@ use crate::i18n::{t, tf};
 #[derive(Debug, Clone, Default)]
 pub struct ConvertState {
     pub running: bool,
+    pub cancelled: bool,
     pub fraction: f32,
     pub message: String,
     pub output_dir: Option<PathBuf>,
@@ -82,20 +83,28 @@ pub fn start(
         let result = run_conversion(&workspace, job, &thread_cancel, &thread_state, lang);
         if let Ok(mut state) = thread_state.lock() {
             state.running = false;
-            state.message = match &result {
-                Ok(outcome) => tf!(
-                    lang,
-                    "Done: {} chapters, {} min in {}",
-                    outcome.chapters,
-                    format!("{:.1}", outcome.duration_ms as f64 / 60_000.0),
-                    outcome.output_dir.display()
-                ),
-                Err(error) => tf!(lang, "Failed: {}", error),
-            };
-            if result.is_ok() {
-                state.fraction = 1.0;
+            match &result {
+                Ok(outcome) => {
+                    state.message = tf!(
+                        lang,
+                        "Done: {} chapters, {} min in {}",
+                        outcome.chapters,
+                        format!("{:.1}", outcome.duration_ms as f64 / 60_000.0),
+                        outcome.output_dir.display()
+                    );
+                    state.fraction = 1.0;
+                    state.outcome = Some(Ok(outcome.clone()));
+                }
+                Err((message, cancelled)) => {
+                    state.cancelled = *cancelled;
+                    state.message = if *cancelled {
+                        t!(lang, "Paused").to_owned()
+                    } else {
+                        tf!(lang, "Failed: {}", message)
+                    };
+                    state.outcome = Some(Err(message.clone()));
+                }
             }
-            state.outcome = Some(result);
         }
     });
     ConvertHandle { state, cancel }
@@ -118,8 +127,10 @@ fn run_conversion(
     cancel: &Arc<AtomicBool>,
     state: &Arc<Mutex<ConvertState>>,
     lang: Language,
-) -> Result<ConvertOutcome, String> {
-    let mut store = workspace.open_store().map_err(|error| error.to_string())?;
+) -> Result<ConvertOutcome, (String, bool)> {
+    let mut store = workspace
+        .open_store()
+        .map_err(|error| (error.to_string(), false))?;
     let paths = PipelinePaths {
         voices_dir: workspace.voices_dir(),
         output_dir: workspace.output_dir(),
@@ -174,9 +185,9 @@ fn run_conversion(
     };
     let summary = convert(&mut store, &paths, &request, &mut on_progress).map_err(|error| {
         if matches!(error, CoreError::Cancelled) {
-            t!(lang, "cancelled").to_owned()
+            (t!(lang, "cancelled").to_owned(), true)
         } else {
-            error.to_string()
+            (error.to_string(), false)
         }
     })?;
     Ok(ConvertOutcome {

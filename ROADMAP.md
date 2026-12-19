@@ -46,6 +46,9 @@
 - [x] Post-v1: desktop UI localized into the 10 most spoken languages with system locale detection and bundled Noto fallback fonts (issue #44; ADR 0029).
 - [x] Post-v1: three additional interface styles (Reading Room, Tape Deck, Blueprint) and five selectable color palettes with live preview in Settings > Appearance (issue #45; ADR 0030).
 - [x] Post-v1: fix Restart now after an in-place Linux self-update when the running executable has been replaced and reported as deleted (issue #46).
+- [x] Post-v1: fix voice preview for newer Piper voices with `vowel_clusters` by generating a Piper 1.2.0-compatible sidecar config (issue #47).
+- [x] Post-v1: remove downloaded voices from the Voices tab (with confirmation) and through `voices remove`, clearing their cached store row and default-voice reference (issue #48; ADR 0031).
+- [x] Post-v1: sequential press queue with Pause/Resume/Retry, queued-item removal, resumable failed jobs, removable press-log entries and `jobs remove` (issue #49; ADR 0031).
 
 ## Next
 

@@ -5,8 +5,8 @@ use std::path::Path;
 
 use aurea_core::{Book, CoreError, Id, Job};
 use aurea_pipeline::{
-    import_book, import_folder, install_voice, list_voices, remove_voice, FolderImportSummary,
-    ImportSummary, Workspace,
+    import_book, import_folder, install_voice, list_voices, remove_job, remove_voice,
+    FolderImportSummary, ImportSummary, Workspace,
 };
 use aurea_tts::VoiceInfo;
 
@@ -61,6 +61,12 @@ impl UiModel {
 
     pub fn remove_voice(&mut self, id: &str) -> Result<(), CoreError> {
         remove_voice(&self.workspace, id)?;
+        self.refresh()?;
+        Ok(())
+    }
+
+    pub fn remove_job(&mut self, id: &str) -> Result<(), CoreError> {
+        remove_job(&self.workspace, id)?;
         self.refresh()?;
         Ok(())
     }
@@ -147,6 +153,56 @@ mod tests {
         model.remove_voice("es_ES-sharvard-medium").unwrap();
         assert!(model.voices.is_empty());
         assert!(model.remove_voice("es_ES-sharvard-medium").is_err());
+    }
+
+    #[test]
+    fn removes_a_finished_job_and_refreshes() {
+        use aurea_core::{Job, JobStatus};
+        let (_directory, workspace) = workspace();
+        let mut store = Store::open(&workspace.db_path()).unwrap();
+        store
+            .insert_book(
+                &Book {
+                    id: Id::from("book-1"),
+                    title: "El libro".to_owned(),
+                    author: None,
+                    language: Some("es".to_owned()),
+                    cover_path: None,
+                    source_path: "source.epub".into(),
+                    source_hash: "hash".to_owned(),
+                    created_at: "2026-12-11T10:00:00.000Z".to_owned(),
+                    updated_at: "2026-12-11T10:00:00.000Z".to_owned(),
+                },
+                &[ImportedChapter {
+                    title: "Uno".to_owned(),
+                    paragraphs: vec!["Primera frase.".to_owned()],
+                }],
+                "es",
+            )
+            .unwrap();
+        store
+            .insert_job(&Job {
+                id: Id::from("job-1"),
+                book_id: Id::from("book-1"),
+                voice_id: "es_ES-sharvard-medium".to_owned(),
+                speed: 1.0,
+                status: JobStatus::Paused,
+                progress: 0.3,
+                output_dir: workspace.output_dir().join("book-1"),
+                error: None,
+                created_at: "2026-12-11T10:00:00.000Z".to_owned(),
+                updated_at: "2026-12-11T10:00:00.000Z".to_owned(),
+            })
+            .unwrap();
+        drop(store);
+
+        let mut model = UiModel::new(workspace);
+        model.refresh().unwrap();
+        assert_eq!(model.jobs.len(), 1);
+        model.remove_job("job-1").unwrap();
+        assert!(model.jobs.is_empty());
+        assert_eq!(model.books.len(), 1);
+        assert!(model.remove_job("job-1").is_err());
     }
 
     #[test]

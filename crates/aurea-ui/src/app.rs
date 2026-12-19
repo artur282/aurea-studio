@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -84,7 +85,12 @@ enum Action {
         keep_temp: bool,
         force: bool,
     },
-    Cancel,
+    Pause,
+    CancelQueued(aurea_core::Id),
+    ResumeJob(String),
+    AskRemoveJob(String),
+    CancelRemoveJob,
+    RemoveJob(String),
     OpenOutput(PathBuf),
     LoadCatalog {
         refresh: bool,
@@ -108,6 +114,18 @@ enum Action {
     SaveSettings,
 }
 
+#[derive(Debug, Clone)]
+struct QueuedConversion {
+    book_id: aurea_core::Id,
+    voice: Option<String>,
+    speed: f32,
+    output_dir: PathBuf,
+    keep_temp: bool,
+    force: bool,
+    background: Option<PathBuf>,
+    background_volume: f32,
+}
+
 struct StudioApp {
     model: UiModel,
     tab: Tab,
@@ -119,6 +137,8 @@ struct StudioApp {
     convert: Option<ConvertHandle>,
     convert_book: Option<aurea_core::Id>,
     conversion_reported: bool,
+    queued: VecDeque<QueuedConversion>,
+    pending_job_remove: Option<String>,
     catalog: Option<VoiceCatalog>,
     catalog_task: Option<TaskHandle>,
     catalog_search: String,
@@ -199,6 +219,8 @@ impl StudioApp {
             convert: None,
             convert_book: None,
             conversion_reported: false,
+            queued: VecDeque::new(),
+            pending_job_remove: None,
             export_path,
             export_android: false,
             export_format: None,
@@ -346,34 +368,59 @@ impl StudioApp {
                 keep_temp,
                 force,
             } => {
-                if self
-                    .convert
-                    .as_ref()
-                    .is_some_and(|handle| handle.snapshot().running)
-                {
-                    return;
-                }
-                let converted_book = aurea_core::Id::from(book_id.as_str());
-                let handle = start(
-                    self.model.workspace.clone(),
-                    converted_book.clone(),
+                self.enqueue_conversion(QueuedConversion {
+                    book_id: aurea_core::Id::from(book_id.as_str()),
                     voice,
                     speed,
                     output_dir,
                     keep_temp,
                     force,
-                    self.settings.background_audio.clone(),
-                    self.settings.background_volume,
-                    lang,
-                );
-                self.convert = Some(handle);
-                self.convert_book = Some(converted_book);
-                self.conversion_reported = false;
+                    background: self.settings.background_audio.clone(),
+                    background_volume: self.settings.background_volume,
+                });
             }
-            Action::Cancel => {
+            Action::Pause => {
                 if let Some(handle) = &self.convert {
                     handle.cancel();
                 }
+            }
+            Action::CancelQueued(book_id) => {
+                self.queued.retain(|job| job.book_id != book_id);
+            }
+            Action::ResumeJob(job_id) => {
+                let Some(job) = self
+                    .model
+                    .jobs
+                    .iter()
+                    .find(|job| job.id.as_str() == job_id.as_str())
+                    .cloned()
+                else {
+                    self.model.status = tf!(lang, "Job {}", job_id);
+                    return;
+                };
+                self.enqueue_conversion(QueuedConversion {
+                    book_id: job.book_id,
+                    voice: Some(job.voice_id),
+                    speed: job.speed,
+                    output_dir: job.output_dir,
+                    keep_temp: self.settings.keep_temp,
+                    force: false,
+                    background: self.settings.background_audio.clone(),
+                    background_volume: self.settings.background_volume,
+                });
+            }
+            Action::AskRemoveJob(id) => {
+                self.pending_job_remove = Some(id);
+            }
+            Action::CancelRemoveJob => {
+                self.pending_job_remove = None;
+            }
+            Action::RemoveJob(id) => {
+                match self.model.remove_job(&id) {
+                    Ok(()) => self.model.status = tf!(lang, "Removed run {}", id),
+                    Err(error) => self.model.status = error.to_string(),
+                }
+                self.pending_job_remove = None;
             }
             Action::OpenOutput(path) => {
                 if let Err(error) = open_path(&path) {
@@ -496,6 +543,60 @@ impl StudioApp {
         }
     }
 
+    fn conversion_busy(&self) -> bool {
+        self.convert
+            .as_ref()
+            .is_some_and(|handle| handle.snapshot().running)
+            || !self.queued.is_empty()
+    }
+
+    fn enqueue_conversion(&mut self, job: QueuedConversion) {
+        let active_same_book = self
+            .convert
+            .as_ref()
+            .is_some_and(|handle| handle.snapshot().running)
+            && self.convert_book.as_ref() == Some(&job.book_id);
+        if active_same_book
+            || self
+                .queued
+                .iter()
+                .any(|queued| queued.book_id == job.book_id)
+        {
+            self.model.status = t!(self.lang, "Already in the press queue").to_owned();
+            return;
+        }
+        self.queued.push_back(job);
+        self.start_next_conversion();
+    }
+
+    fn start_next_conversion(&mut self) {
+        if self
+            .convert
+            .as_ref()
+            .is_some_and(|handle| handle.snapshot().running)
+        {
+            return;
+        }
+        let Some(job) = self.queued.pop_front() else {
+            return;
+        };
+        let handle = start(
+            self.model.workspace.clone(),
+            job.book_id.clone(),
+            job.voice,
+            job.speed,
+            job.output_dir,
+            job.keep_temp,
+            job.force,
+            job.background,
+            job.background_volume,
+            self.lang,
+        );
+        self.convert = Some(handle);
+        self.convert_book = Some(job.book_id);
+        self.conversion_reported = false;
+    }
+
     fn poll_conversion(&mut self, context: &egui::Context) {
         let Some(handle) = &self.convert else {
             return;
@@ -503,14 +604,23 @@ impl StudioApp {
         let state = handle.snapshot();
         if state.running {
             context.request_repaint_after(Duration::from_millis(250));
-        } else if !self.conversion_reported {
-            self.conversion_reported = true;
-            self.model.status = state.message.clone();
-            if state.outcome.as_ref().is_some_and(Result::is_ok) {
-                if let Err(error) = self.model.refresh() {
-                    self.model.status = error.to_string();
-                }
-            }
+            return;
+        }
+        if self.conversion_reported {
+            return;
+        }
+        self.conversion_reported = true;
+        self.model.status = if state.cancelled {
+            t!(self.lang, "Paused").to_owned()
+        } else {
+            state.message.clone()
+        };
+        if let Err(error) = self.model.refresh() {
+            self.model.status = error.to_string();
+        }
+        if !self.queued.is_empty() {
+            self.start_next_conversion();
+            context.request_repaint();
         }
     }
 
@@ -663,10 +773,6 @@ impl StudioApp {
         if self.selected >= books.len() {
             self.selected = 0;
         }
-        let running = self
-            .convert
-            .as_ref()
-            .is_some_and(|handle| handle.snapshot().running);
 
         let count = match books.len() {
             0 => t!(lang, "No books yet").to_owned(),
@@ -823,21 +929,14 @@ impl StudioApp {
                             .enumerate()
                             .find(|(index, _)| *index == self.selected)
                         {
-                            self.book_detail(ui, book, index, &voices, running);
+                            self.book_detail(ui, book, index, &voices);
                         }
                     });
             });
         });
     }
 
-    fn book_detail(
-        &mut self,
-        ui: &mut egui::Ui,
-        book: &Book,
-        index: usize,
-        voices: &[VoiceInfo],
-        running: bool,
-    ) {
+    fn book_detail(&mut self, ui: &mut egui::Ui, book: &Book, index: usize, voices: &[VoiceInfo]) {
         let lang = self.lang;
         let p = theme::current(ui);
         let busy = self
@@ -850,6 +949,19 @@ impl StudioApp {
             .map(|handle| handle.snapshot())
             .filter(|state| state.running || state.outcome.is_some())
             .filter(|_| self.convert_book.as_ref() == Some(&book.id));
+        let active_running = self
+            .convert
+            .as_ref()
+            .is_some_and(|handle| handle.snapshot().running)
+            && self.convert_book.as_ref() == Some(&book.id);
+        let queued_position = self.queued.iter().position(|job| job.book_id == book.id);
+        let latest_job = self
+            .model
+            .jobs
+            .iter()
+            .find(|job| job.book_id == book.id)
+            .cloned();
+        let latest_status = latest_job.as_ref().map(|job| job.status);
         let has_bundle = self.model.jobs.iter().any(|job| {
             job.book_id == book.id
                 && job.status == aurea_core::JobStatus::Completed
@@ -1014,9 +1126,22 @@ impl StudioApp {
                     t!(lang, "Background bed on")
                 };
                 ui.horizontal(|ui| {
-                    if running {
+                    if active_running {
                         theme::state_dot(ui, p.accent);
                         ui.label(theme::mono(t!(lang, "Conversion running")).color(p.accent_ink));
+                    } else if let Some(position) = queued_position {
+                        theme::state_dot(ui, p.primary);
+                        ui.label(
+                            theme::mono(format!("{} · #{}", t!(lang, "Queued"), position + 1))
+                                .color(p.ink)
+                                .size(12.0),
+                        );
+                    } else if latest_status == Some(aurea_core::JobStatus::Paused) {
+                        theme::state_dot(ui, p.warning);
+                        ui.label(theme::mono(t!(lang, "Paused")).color(p.warning).size(12.0));
+                    } else if latest_status == Some(aurea_core::JobStatus::Failed) {
+                        theme::state_dot(ui, p.error);
+                        ui.label(theme::mono(t!(lang, "Failed")).color(p.error).size(12.0));
                     } else if has_bundle {
                         ui.label(
                             theme::mono(t!(lang, "Unchanged chapters are reused"))
@@ -1032,37 +1157,64 @@ impl StudioApp {
                     }
                     ui.label(theme::mono(format!("· {bed}")).color(p.muted).size(12.0));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let action_label = if has_bundle {
-                            t!(lang, "Re-render book")
+                        if queued_position.is_some() {
+                            if ui
+                                .add(theme::ghost_button(p, t!(lang, "Remove from queue")))
+                                .clicked()
+                            {
+                                self.apply(Action::CancelQueued(book.id.clone()));
+                            }
                         } else {
-                            t!(lang, "Press book")
-                        };
-                        let help = if has_bundle {
-                            t!(
-                                lang,
-                                "Reuse unchanged chapters and re-synthesize only the edited ones"
-                            )
-                        } else {
-                            t!(
-                                lang,
-                                "Synthesize the book with the selected voice and settings"
-                            )
-                        };
-                        if ui
-                            .add_enabled(!running, theme::primary_button(p, action_label))
-                            .on_hover_text(help)
-                            .clicked()
-                        {
-                            self.apply(Action::Convert {
-                                book_id: book.id.to_string(),
-                                voice: voices.get(self.voice_index).map(|voice| voice.id.clone()),
-                                speed: self.speed,
-                                output_dir: self
-                                    .settings
-                                    .effective_output_dir(&self.model.workspace),
-                                keep_temp: self.settings.keep_temp,
-                                force: has_bundle,
-                            });
+                            let (action_label, help) = if active_running {
+                                (t!(lang, "Conversion running"), t!(lang, "Conversion running"))
+                            } else if latest_status == Some(aurea_core::JobStatus::Paused) {
+                                (t!(lang, "Resume"), t!(lang, "Unchanged chapters are reused"))
+                            } else if latest_status == Some(aurea_core::JobStatus::Failed) {
+                                (
+                                    t!(lang, "Retry"),
+                                    t!(
+                                        lang,
+                                        "Synthesize the book with the selected voice and settings"
+                                    ),
+                                )
+                            } else if has_bundle {
+                                (
+                                    t!(lang, "Re-render book"),
+                                    t!(
+                                        lang,
+                                        "Reuse unchanged chapters and re-synthesize only the edited ones"
+                                    ),
+                                )
+                            } else {
+                                (
+                                    t!(lang, "Press book"),
+                                    t!(
+                                        lang,
+                                        "Synthesize the book with the selected voice and settings"
+                                    ),
+                                )
+                            };
+                            if ui
+                                .add_enabled(
+                                    !active_running,
+                                    theme::primary_button(p, action_label),
+                                )
+                                .on_hover_text(help)
+                                .clicked()
+                            {
+                                self.apply(Action::Convert {
+                                    book_id: book.id.to_string(),
+                                    voice: voices
+                                        .get(self.voice_index)
+                                        .map(|voice| voice.id.clone()),
+                                    speed: self.speed,
+                                    output_dir: self
+                                        .settings
+                                        .effective_output_dir(&self.model.workspace),
+                                    keep_temp: self.settings.keep_temp,
+                                    force: has_bundle,
+                                });
+                            }
                         }
                     });
                 });
@@ -1087,9 +1239,8 @@ impl StudioApp {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    if ui.add(theme::ghost_button(p, t!(lang, "Cancel"))).clicked()
-                                    {
-                                        self.apply(Action::Cancel);
+                                    if ui.add(theme::ghost_button(p, t!(lang, "Pause"))).clicked() {
+                                        self.apply(Action::Pause);
                                     }
                                 },
                             );
@@ -1100,6 +1251,11 @@ impl StudioApp {
                             )
                             .truncate(),
                         );
+                    } else if state.cancelled {
+                        ui.horizontal(|ui| {
+                            theme::state_dot(ui, p.warning);
+                            ui.label(theme::mono(t!(lang, "Paused")).color(p.warning).size(12.0));
+                        });
                     } else if let Some(outcome) = &state.outcome {
                         match outcome {
                             Ok(outcome) => {
@@ -1132,6 +1288,21 @@ impl StudioApp {
                                 });
                             }
                         }
+                    }
+                }
+                if convert_state.is_none()
+                    && !active_running
+                    && queued_position.is_none()
+                    && latest_status == Some(aurea_core::JobStatus::Failed)
+                {
+                    if let Some(error) = latest_job.as_ref().and_then(|job| job.error.as_ref()) {
+                        ui.add_space(4.0);
+                        ui.add(
+                            egui::Label::new(
+                                theme::mono(error.clone()).color(p.accent_ink).size(12.0),
+                            )
+                            .truncate(),
+                        );
                     }
                 }
             }
@@ -1314,10 +1485,7 @@ impl StudioApp {
         let piper = aurea_voices::resolve_piper(&self.model.workspace.bin_dir());
         let task = self.catalog_task.as_ref().map(|handle| handle.snapshot());
         let idle = task.as_ref().is_none_or(|task| !task.running);
-        let converting = self
-            .convert
-            .as_ref()
-            .is_some_and(|handle| handle.snapshot().running);
+        let converting = self.conversion_busy();
         let can_remove = idle && !converting;
 
         let meta = tf!(
@@ -2148,6 +2316,16 @@ impl StudioApp {
         let p = theme::current(ui);
         let jobs = self.model.jobs.clone();
         let books = self.model.books.clone();
+        let active = self
+            .convert
+            .as_ref()
+            .map(|handle| handle.snapshot())
+            .filter(|state| state.running);
+        let active_book = self.convert_book.clone();
+        let queued: Vec<QueuedConversion> = self.queued.iter().cloned().collect();
+        let pending_remove = self.pending_job_remove.clone();
+        let mut action: Option<Action> = None;
+        let mut go_library = false;
         let meta = match jobs.len() {
             1 => t!(lang, "1 run").to_owned(),
             count => tf!(lang, "{} runs", count),
@@ -2161,90 +2339,310 @@ impl StudioApp {
             .color(p.muted),
         );
         ui.add_space(8.0);
-        if jobs.is_empty() {
-            theme::panel_frame(ui).show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                ui.label(theme::display(t!(lang, "No presses yet"), 24.0).color(p.ink));
-                ui.label(
-                    theme::body(t!(
-                        lang,
-                        "Convert a book from the Library and its run will appear here."
-                    ))
-                    .color(p.muted),
-                );
-                if ui
-                    .add(theme::primary_button(p, t!(lang, "Go to library")))
-                    .clicked()
-                {
-                    self.tab = Tab::Library;
-                }
-            });
-            return;
-        }
-        theme::panel_frame(ui).show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .id_salt("jobs-list")
-                .show(ui, |ui| {
-                    for (index, job) in jobs.iter().enumerate() {
-                        let title = books
-                            .iter()
-                            .find(|book| book.id == job.book_id)
-                            .map(|book| book.title.clone())
-                            .unwrap_or_else(|| job.book_id.to_string());
-                        let (status_label, status_color) = match job.status {
-                            aurea_core::JobStatus::Completed => (t!(lang, "Completed"), p.success),
-                            aurea_core::JobStatus::Failed => (t!(lang, "Failed"), p.error),
-                            aurea_core::JobStatus::Paused => (t!(lang, "Paused"), p.warning),
-                            aurea_core::JobStatus::Queued => (t!(lang, "Queued"), p.primary),
-                            aurea_core::JobStatus::Running => (t!(lang, "Running"), p.primary),
-                            aurea_core::JobStatus::Cancelled => (t!(lang, "Cancelled"), p.muted),
-                        };
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                theme::mono(format!("{:02}", index + 1))
-                                    .color(p.muted)
-                                    .size(12.0),
-                            );
-                            theme::state_dot(ui, status_color);
-                            ui.vertical(|ui| {
-                                ui.label(theme::display(title, 18.0).color(p.ink));
-                                let short = job.id.to_string();
-                                let short = short.get(..8).unwrap_or(&short).to_owned();
+        let content_height = ui.available_height().max(220.0);
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .id_salt("press-log-scroll")
+            .max_height(content_height)
+            .show(ui, |ui| {
+                if active.is_some() || !queued.is_empty() {
+                    theme::panel_frame(ui).show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        ui.label(theme::display(t!(lang, "Press queue"), 20.0).color(p.ink));
+                        theme::hairline(ui);
+                        if let Some(state) = &active {
+                            let title = active_book
+                                .as_ref()
+                                .and_then(|id| books.iter().find(|book| &book.id == id))
+                                .map(|book| book.title.clone())
+                                .unwrap_or_else(|| {
+                                    active_book
+                                        .as_ref()
+                                        .map(|id| id.to_string())
+                                        .unwrap_or_default()
+                                });
+                            ui.horizontal(|ui| {
+                                theme::state_dot(ui, p.accent);
+                                ui.label(theme::display(title, 17.0).color(p.ink));
                                 ui.label(
-                                    theme::mono(format!("{} · {}", job.voice_id, short))
-                                        .color(p.muted)
+                                    theme::mono(t!(lang, "Conversion running"))
+                                        .color(p.accent_ink)
                                         .size(12.0),
-                                )
-                                .on_hover_text(tf!(lang, "Job {}", job.id));
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui
+                                            .add(theme::ghost_button(p, t!(lang, "Pause")))
+                                            .clicked()
+                                        {
+                                            action = Some(Action::Pause);
+                                        }
+                                    },
+                                );
                             });
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    ui.label(
-                                        theme::mono(status_label).color(status_color).size(12.0),
-                                    );
-                                    ui.label(
-                                        theme::mono(format!("{}%", (job.progress * 100.0).round()))
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    theme::mono(format!(
+                                        "{:>3}%",
+                                        (state.fraction * 100.0).round()
+                                    ))
+                                    .color(p.ink)
+                                    .size(12.0),
+                                );
+                                theme::segmented_meter(
+                                    ui,
+                                    state.fraction,
+                                    180.0,
+                                    16,
+                                    p.accent,
+                                    p.outline,
+                                );
+                                ui.add(
+                                    egui::Label::new(
+                                        theme::mono(state.message.clone())
                                             .color(p.muted)
                                             .size(12.0),
+                                    )
+                                    .truncate(),
+                                );
+                            });
+                            theme::hairline(ui);
+                        }
+                        for (index, job) in queued.iter().enumerate() {
+                            let title = books
+                                .iter()
+                                .find(|book| book.id == job.book_id)
+                                .map(|book| book.title.clone())
+                                .unwrap_or_else(|| job.book_id.to_string());
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    theme::mono(format!("{:02}", index + 1))
+                                        .color(p.muted)
+                                        .size(12.0),
+                                );
+                                ui.vertical(|ui| {
+                                    ui.label(theme::display(title, 16.0).color(p.ink));
+                                    ui.label(
+                                        theme::mono(format!(
+                                            "{} · {:.2}x",
+                                            job.voice.as_deref().unwrap_or("-"),
+                                            job.speed
+                                        ))
+                                        .color(p.muted)
+                                        .size(12.0),
                                     );
-                                    theme::segmented_meter(
-                                        ui,
-                                        job.progress,
-                                        140.0,
-                                        14,
-                                        status_color,
-                                        p.surface_high,
-                                    );
-                                },
+                                });
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui
+                                            .add(theme::ghost_button(
+                                                p,
+                                                t!(lang, "Remove from queue"),
+                                            ))
+                                            .clicked()
+                                        {
+                                            action =
+                                                Some(Action::CancelQueued(job.book_id.clone()));
+                                        }
+                                    },
+                                );
+                            });
+                            theme::hairline(ui);
+                        }
+                    });
+                    ui.add_space(8.0);
+                }
+                if jobs.is_empty() {
+                    if active.is_none() && queued.is_empty() {
+                        theme::panel_frame(ui).show(ui, |ui| {
+                            ui.set_min_width(ui.available_width());
+                            ui.label(theme::display(t!(lang, "No presses yet"), 24.0).color(p.ink));
+                            ui.label(
+                                theme::body(t!(
+                                    lang,
+                                    "Convert a book from the Library and its run will appear here."
+                                ))
+                                .color(p.muted),
                             );
+                            if ui
+                                .add(theme::primary_button(p, t!(lang, "Go to library")))
+                                .clicked()
+                            {
+                                go_library = true;
+                            }
                         });
-                        theme::hairline(ui);
                     }
-                });
-        });
+                } else {
+                    theme::panel_frame(ui).show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        for (index, job) in jobs.iter().enumerate() {
+                            let title = books
+                                .iter()
+                                .find(|book| book.id == job.book_id)
+                                .map(|book| book.title.clone())
+                                .unwrap_or_else(|| job.book_id.to_string());
+                            let (status_label, status_color) = match job.status {
+                                aurea_core::JobStatus::Completed => {
+                                    (t!(lang, "Completed"), p.success)
+                                }
+                                aurea_core::JobStatus::Failed => (t!(lang, "Failed"), p.error),
+                                aurea_core::JobStatus::Paused => (t!(lang, "Paused"), p.warning),
+                                aurea_core::JobStatus::Queued => (t!(lang, "Queued"), p.primary),
+                                aurea_core::JobStatus::Running => (t!(lang, "Running"), p.primary),
+                                aurea_core::JobStatus::Cancelled => {
+                                    (t!(lang, "Cancelled"), p.muted)
+                                }
+                            };
+                            let short = job.id.to_string();
+                            let short = short.get(..8).unwrap_or(&short).to_owned();
+                            let pending = pending_remove.as_deref() == Some(job.id.as_str());
+                            let running_here =
+                                active.is_some() && active_book.as_ref() == Some(&job.book_id);
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    theme::mono(format!("{:02}", index + 1))
+                                        .color(p.muted)
+                                        .size(12.0),
+                                );
+                                theme::state_dot(ui, status_color);
+                                ui.vertical(|ui| {
+                                    ui.label(theme::display(title, 18.0).color(p.ink));
+                                    ui.label(
+                                        theme::mono(format!(
+                                            "{} · {} · {:.2}x",
+                                            job.voice_id, short, job.speed
+                                        ))
+                                        .color(p.muted)
+                                        .size(12.0),
+                                    )
+                                    .on_hover_text(tf!(lang, "Job {}", job.id));
+                                });
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.label(
+                                            theme::mono(status_label)
+                                                .color(status_color)
+                                                .size(12.0),
+                                        );
+                                        ui.label(
+                                            theme::mono(format!(
+                                                "{}%",
+                                                (job.progress * 100.0).round()
+                                            ))
+                                            .color(p.muted)
+                                            .size(12.0),
+                                        );
+                                        theme::segmented_meter(
+                                            ui,
+                                            job.progress,
+                                            140.0,
+                                            14,
+                                            status_color,
+                                            p.surface_high,
+                                        );
+                                    },
+                                );
+                            });
+                            if let Some(error) = &job.error {
+                                ui.add(
+                                    egui::Label::new(
+                                        theme::mono(error.clone()).color(p.accent_ink).size(12.0),
+                                    )
+                                    .truncate(),
+                                );
+                            }
+                            if running_here {
+                                ui.label(
+                                    theme::mono(t!(lang, "Conversion running"))
+                                        .color(p.accent_ink)
+                                        .size(12.0),
+                                );
+                            } else if pending {
+                                ui.horizontal(|ui| {
+                                    if ui
+                                        .add(theme::accent_button(p, t!(lang, "Remove")))
+                                        .clicked()
+                                    {
+                                        action = Some(Action::RemoveJob(job.id.to_string()));
+                                    }
+                                    if ui.add(theme::ghost_button(p, t!(lang, "Cancel"))).clicked()
+                                    {
+                                        action = Some(Action::CancelRemoveJob);
+                                    }
+                                });
+                                ui.label(
+                                    theme::body(tf!(
+                                        lang,
+                                        "Remove run {} from the press log?",
+                                        short
+                                    ))
+                                    .color(p.accent_ink)
+                                    .size(12.0),
+                                );
+                            } else {
+                                ui.horizontal(|ui| {
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            match job.status {
+                                                aurea_core::JobStatus::Paused
+                                                | aurea_core::JobStatus::Failed => {
+                                                    let label = if job.status
+                                                        == aurea_core::JobStatus::Paused
+                                                    {
+                                                        t!(lang, "Resume")
+                                                    } else {
+                                                        t!(lang, "Retry")
+                                                    };
+                                                    if ui
+                                                        .add(theme::accent_button(p, label))
+                                                        .clicked()
+                                                    {
+                                                        action = Some(Action::ResumeJob(
+                                                            job.id.to_string(),
+                                                        ));
+                                                    }
+                                                }
+                                                _ => {}
+                                            }
+                                            if job.output_dir.is_dir()
+                                                && ui
+                                                    .add(theme::ghost_button(
+                                                        p,
+                                                        t!(lang, "Open folder"),
+                                                    ))
+                                                    .clicked()
+                                            {
+                                                action = Some(Action::OpenOutput(
+                                                    job.output_dir.clone(),
+                                                ));
+                                            }
+                                            if job.status != aurea_core::JobStatus::Running
+                                                && ui
+                                                    .add(theme::ghost_button(p, t!(lang, "Remove")))
+                                                    .clicked()
+                                            {
+                                                action =
+                                                    Some(Action::AskRemoveJob(job.id.to_string()));
+                                            }
+                                        },
+                                    );
+                                });
+                            }
+                            theme::hairline(ui);
+                        }
+                    });
+                }
+            });
+        if go_library {
+            self.tab = Tab::Library;
+        }
+        if let Some(action) = action {
+            self.apply(action);
+        }
     }
 }
 

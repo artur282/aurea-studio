@@ -591,3 +591,43 @@ fn minimum_window_layouts_pass_accessibility_check() {
     drop(harness);
     let _ = std::fs::remove_dir_all(fixture_root("minimum"));
 }
+
+#[test]
+fn voice_and_job_actions_update_ui_state() {
+    let mut app = populated_app_named("actions");
+    let book_id = app.model.books[1].id.clone();
+    app.queued.push_back(super::QueuedConversion {
+        book_id: book_id.clone(),
+        voice: Some("es_ES-davefx-medium".to_owned()),
+        speed: 1.0,
+        output_dir: app.model.workspace.output_dir().join("queued"),
+        keep_temp: false,
+        force: false,
+        background: None,
+        background_volume: 0.15,
+    });
+    app.apply(Action::CancelQueued(book_id));
+    assert!(app.queued.is_empty());
+
+    let job_id = app
+        .model
+        .jobs
+        .iter()
+        .find(|job| job.status == JobStatus::Paused)
+        .unwrap()
+        .id
+        .to_string();
+    app.apply(Action::AskRemoveJob(job_id.clone()));
+    assert_eq!(app.pending_job_remove.as_deref(), Some(job_id.as_str()));
+    app.apply(Action::CancelRemoveJob);
+    assert!(app.pending_job_remove.is_none());
+    app.apply(Action::RemoveJob(job_id.clone()));
+    assert!(app.model.jobs.iter().all(|job| job.id.as_str() != job_id));
+
+    let voice_id = app.model.voices[0].id.clone();
+    app.apply(Action::AskRemoveVoice(voice_id.clone()));
+    assert_eq!(app.pending_voice_remove.as_deref(), Some(voice_id.as_str()));
+    app.apply(Action::RemoveVoice(voice_id.clone()));
+    assert!(app.model.voices.iter().all(|voice| voice.id != voice_id));
+    let _ = std::fs::remove_dir_all(fixture_root("actions"));
+}
