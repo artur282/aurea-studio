@@ -138,21 +138,93 @@ impl VoiceCatalog {
         voices
     }
 
+    /// Distinct language families in the catalog, sorted by display name.
+    pub fn languages(&self) -> Vec<(String, String)> {
+        let mut languages: BTreeMap<String, String> = BTreeMap::new();
+        for entry in self.entries.values() {
+            let key = entry.language.family_key().to_lowercase();
+            if key.is_empty() {
+                continue;
+            }
+            let name = if !entry.language.name_english.trim().is_empty() {
+                entry.language.name_english.trim().to_owned()
+            } else if !entry.language.name_native.trim().is_empty() {
+                entry.language.name_native.trim().to_owned()
+            } else {
+                key.clone()
+            };
+            languages.entry(key).or_insert(name);
+        }
+        let mut list: Vec<(String, String)> = languages.into_iter().collect();
+        list.sort_by(|left, right| {
+            left.1
+                .to_lowercase()
+                .cmp(&right.1.to_lowercase())
+                .then_with(|| left.0.cmp(&right.0))
+        });
+        list
+    }
+
     /// Case-insensitive search over id, language and quality.
     pub fn search(&self, query: &str) -> Vec<&CatalogEntry> {
+        self.search_filtered(query, None)
+    }
+
+    /// Search over id, language and quality, optionally filtered by a language
+    /// family (for example `es`) or an exact locale code (for example `es_ES`).
+    pub fn search_filtered(&self, query: &str, language: Option<&str>) -> Vec<&CatalogEntry> {
         let query = query.trim().to_lowercase();
-        if query.is_empty() {
-            return self.voices();
-        }
+        let language = language
+            .map(str::trim)
+            .filter(|value| !value.is_empty() && !value.eq_ignore_ascii_case("all"));
         self.voices()
             .into_iter()
             .filter(|entry| {
-                entry.key.to_lowercase().contains(&query)
+                let matches_query = query.is_empty()
+                    || entry.key.to_lowercase().contains(&query)
                     || entry.language.code.to_lowercase().contains(&query)
                     || entry.language.name_english.to_lowercase().contains(&query)
-                    || entry.quality.to_lowercase().contains(&query)
+                    || entry.quality.to_lowercase().contains(&query);
+                let matches_language = language.is_none_or(|language| {
+                    entry.language.family_key().eq_ignore_ascii_case(language)
+                        || entry.language.code.eq_ignore_ascii_case(language)
+                });
+                matches_query && matches_language
             })
             .collect()
+    }
+}
+
+impl CatalogLanguage {
+    /// Primary language family used for grouping and filtering (for example `es`).
+    pub fn family_key(&self) -> &str {
+        if !self.family.trim().is_empty() {
+            return self.family.trim();
+        }
+        self.code.split(['_', '-']).next().unwrap_or("").trim()
+    }
+}
+
+/// A short natural sample phrase used to preview a catalog voice.
+pub fn preview_phrase(language: &CatalogLanguage) -> &'static str {
+    match language.family_key().to_lowercase().as_str() {
+        "es" => "Hola, esta es una vista previa de mi voz.",
+        "en" => "Hello, this is a preview of my voice.",
+        "fr" => "Bonjour, voici un aperçu de ma voix.",
+        "de" => "Hallo, das ist eine Vorschau meiner Stimme.",
+        "it" => "Ciao, questa è un'anteprima della mia voce.",
+        "pt" => "Olá, esta é uma prévia da minha voz.",
+        "ru" => "Привет, это предварительный просмотр моего голоса.",
+        "nl" => "Hallo, dit is een voorbeeld van mijn stem.",
+        "pl" => "Cześć, to jest podgląd mojego głosu.",
+        "uk" => "Привіт, це попередній перегляд мого голосу.",
+        "tr" => "Merhaba, bu benim sesimin bir önizlemesi.",
+        "ar" => "مرحبًا، هذه معاينة لصوتي.",
+        "hi" => "नमस्ते, यह मेरी आवाज़ का पूर्वावलोकन है।",
+        "zh" => "你好，这是我的声音预览。",
+        "ja" => "こんにちは、これは私の声のプレビューです。",
+        "ko" => "안녕하세요, 이것은 제 목소리 미리보기입니다.",
+        _ => "Hello, this is a preview of my voice.",
     }
 }
 

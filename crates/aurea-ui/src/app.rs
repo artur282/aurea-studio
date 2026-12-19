@@ -17,8 +17,8 @@ use crate::convert::{start, ConvertHandle};
 use crate::cover;
 use crate::dialogs;
 use crate::downloads::{
-    start_catalog, start_export, start_piper_install, start_voice_download, start_waveform,
-    TaskHandle, TaskOutcome,
+    start_catalog, start_export, start_piper_install, start_voice_download, start_voice_preview,
+    start_waveform, TaskHandle, TaskOutcome,
 };
 use crate::editor::{ChapterEditor, EditorEvent};
 use crate::model::UiModel;
@@ -85,6 +85,7 @@ enum Action {
         refresh: bool,
     },
     DownloadVoice(CatalogEntry),
+    PreviewVoice(CatalogEntry),
     InstallPiper,
     Export {
         book_id: String,
@@ -112,6 +113,7 @@ struct StudioApp {
     catalog: Option<VoiceCatalog>,
     catalog_task: Option<TaskHandle>,
     catalog_search: String,
+    catalog_language: Option<String>,
     catalog_reported: bool,
     export_path: String,
     export_android: bool,
@@ -200,6 +202,7 @@ impl StudioApp {
             catalog: None,
             catalog_task: None,
             catalog_search: String::new(),
+            catalog_language: None,
             catalog_reported: false,
         }
     }
@@ -333,6 +336,13 @@ impl StudioApp {
                         Some(start_voice_download(self.model.workspace.clone(), entry));
                 }
             }
+            Action::PreviewVoice(entry) => {
+                if self.catalog_task.is_none() {
+                    self.catalog_reported = false;
+                    self.catalog_task =
+                        Some(start_voice_preview(self.model.workspace.clone(), entry));
+                }
+            }
             Action::InstallPiper => {
                 if self.catalog_task.is_none() {
                     self.catalog_reported = false;
@@ -437,6 +447,11 @@ impl StudioApp {
         match state.outcome {
             Some(Ok(TaskOutcome::Catalog(catalog))) => {
                 self.model.status = format!("Catalog loaded: {} voices", catalog.entries.len());
+                if let Some(language) = &self.catalog_language {
+                    if !catalog.languages().iter().any(|(key, _)| key == language) {
+                        self.catalog_language = None;
+                    }
+                }
                 self.catalog = Some(catalog);
             }
             Some(Ok(TaskOutcome::Voice(voice))) => {
@@ -469,6 +484,12 @@ impl StudioApp {
                     summary.format.label(),
                     summary.path.display()
                 );
+            }
+            Some(Ok(TaskOutcome::Preview { voice_id })) => {
+                self.model.status = format!("Previewed {voice_id}");
+                if let Err(error) = self.model.refresh() {
+                    self.model.status = error.to_string();
+                }
             }
             Some(Ok(TaskOutcome::Waveform { book_id, waveform })) => {
                 self.model.status = format!(
@@ -1297,6 +1318,42 @@ impl StudioApp {
                             }
                         });
                     });
+                    let languages = self
+                        .catalog
+                        .as_ref()
+                        .map(VoiceCatalog::languages)
+                        .unwrap_or_default();
+                    ui.horizontal(|ui| {
+                        let label = ui.label(theme::mono("Language").color(p.muted).size(12.0));
+                        let selected_label = self
+                            .catalog_language
+                            .as_ref()
+                            .and_then(|selected| {
+                                languages
+                                    .iter()
+                                    .find(|(family, _)| family == selected)
+                                    .map(|(_, name)| name.clone())
+                            })
+                            .unwrap_or_else(|| "All languages".to_owned());
+                        let combo = egui::ComboBox::from_id_salt("catalog-language")
+                            .width(170.0)
+                            .selected_text(theme::mono(selected_label).color(p.ink))
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(
+                                    &mut self.catalog_language,
+                                    None,
+                                    "All languages",
+                                );
+                                for (family, name) in &languages {
+                                    ui.selectable_value(
+                                        &mut self.catalog_language,
+                                        Some(family.clone()),
+                                        name,
+                                    );
+                                }
+                            });
+                        combo.response.labelled_by(label.id);
+                    });
                     ui.horizontal(|ui| {
                         let label = ui.label(theme::mono("Search").color(p.muted).size(12.0));
                         let width = (ui.available_width() - 10.0).max(120.0);
@@ -1310,7 +1367,8 @@ impl StudioApp {
                     });
                     theme::hairline(ui);
                     if let Some(catalog) = &self.catalog {
-                        let results = catalog.search(&self.catalog_search);
+                        let results = catalog
+                            .search_filtered(&self.catalog_search, self.catalog_language.as_deref());
                         ui.label(
                             theme::mono(format!("{} voices match", results.len()))
                                 .color(p.muted)
@@ -1319,7 +1377,7 @@ impl StudioApp {
                         egui::ScrollArea::vertical()
                             .auto_shrink([false, false])
                             .id_salt("voice-catalog")
-                            .max_height((content_height - pad * 2.0 - 132.0).max(64.0))
+                            .max_height((content_height - pad * 2.0 - 160.0).max(64.0))
                             .show(ui, |ui| {
                                 for entry in results.iter().take(80) {
                                     ui.horizontal(|ui| {
@@ -1354,6 +1412,21 @@ impl StudioApp {
                                                     .clicked()
                                                 {
                                                     action = Some(Action::DownloadVoice(
+                                                        (*entry).clone(),
+                                                    ));
+                                                }
+                                                if ui
+                                                    .add_enabled(
+                                                        idle,
+                                                        theme::ghost_button(p, "Preview"),
+                                                    )
+                                                    .on_hover_text(format!(
+                                                        "Play a short sample with {} (downloads it if needed)",
+                                                        entry.key
+                                                    ))
+                                                    .clicked()
+                                                {
+                                                    action = Some(Action::PreviewVoice(
                                                         (*entry).clone(),
                                                     ));
                                                 }

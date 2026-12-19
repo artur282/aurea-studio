@@ -286,6 +286,12 @@ fn sample_catalog() -> VoiceCatalog {
                 },
             ),
         ]);
+        let display_name = match code {
+            "es" => "Spanish",
+            "en" => "English",
+            "fr" => "French",
+            _ => code,
+        };
         entries.insert(
             key.to_owned(),
             CatalogEntry {
@@ -298,8 +304,8 @@ fn sample_catalog() -> VoiceCatalog {
                     code: code.to_owned(),
                     family: code.to_owned(),
                     region: region.to_owned(),
-                    name_native: String::new(),
-                    name_english: String::new(),
+                    name_native: display_name.to_owned(),
+                    name_english: display_name.to_owned(),
                 },
                 files,
             },

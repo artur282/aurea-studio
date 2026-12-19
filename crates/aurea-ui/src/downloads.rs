@@ -1,16 +1,17 @@
 //! Background catalog, voice download and Piper runtime tasks.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 
-use aurea_core::Id;
+use aurea_core::{CoreError, Id};
 use aurea_pipeline::android::export_android_sidecars;
 use aurea_pipeline::audiobook::{export_audiobook, AudioFormat, AudiobookSummary};
 use aurea_pipeline::export::{bundle_dir, export_to_folder, ExportSummary};
 use aurea_pipeline::waveform::{load_or_build, Waveform, DEFAULT_BUCKETS};
 use aurea_pipeline::{record_voice, Workspace};
-use aurea_tts::VoiceInfo;
-use aurea_voices::{CatalogEntry, DownloadProgress, VoiceCatalog};
+use aurea_tts::{inspect_voice, PiperSynthesizer, PiperVoice, Synthesizer, VoiceInfo};
+use aurea_voices::{preview_phrase, CatalogEntry, DownloadProgress, VoiceCatalog};
 
 /// The useful payload of a finished background task.
 #[derive(Debug, Clone)]
@@ -21,6 +22,7 @@ pub enum TaskOutcome {
     Export(ExportSummary),
     Audiobook(AudiobookSummary),
     Waveform { book_id: Id, waveform: Waveform },
+    Preview { voice_id: String },
 }
 
 /// Snapshot of a background task for rendering.
@@ -64,6 +66,76 @@ pub fn start_voice_download(workspace: Workspace, entry: CatalogEntry) -> TaskHa
         record_voice(&workspace, &info).map_err(|error| error.to_string())?;
         Ok(TaskOutcome::Voice(info))
     })
+}
+
+/// Downloads the voice if needed, synthesizes a short sample and plays it.
+pub fn start_voice_preview(workspace: Workspace, entry: CatalogEntry) -> TaskHandle {
+    spawn("preparing voice preview", move |state| {
+        let phrase = preview_phrase(&entry.language);
+        let directory = workspace.voices_dir().join(&entry.key);
+        let info = if directory.is_dir() {
+            inspect_voice(&directory).map_err(|error| error.to_string())?
+        } else {
+            let mut on_progress = |progress: DownloadProgress| {
+                set_progress(&state, progress.received, progress.total, &progress.message);
+            };
+            let info =
+                aurea_voices::download_voice(&workspace.voices_dir(), &entry, &mut on_progress)
+                    .map_err(|error| error.to_string())?;
+            record_voice(&workspace, &info).map_err(|error| error.to_string())?;
+            info
+        };
+        let piper = aurea_voices::resolve_piper(&workspace.bin_dir()).map_err(|_| {
+            "Piper is not installed; install it from the Voices tab to preview voices".to_owned()
+        })?;
+        let voice = PiperVoice::open(&info.path).map_err(|error| error.to_string())?;
+        let synthesizer = PiperSynthesizer::new(voice, piper);
+        let output = workspace
+            .temp_dir()
+            .join(format!("preview-{}.wav", info.id));
+        synthesizer
+            .synthesize(phrase, &output, 1.0)
+            .map_err(|error| error.to_string())?;
+        if let Ok(mut state) = state.lock() {
+            state.message = "playing preview".to_owned();
+            state.fraction = 1.0;
+        }
+        play_preview(&output).map_err(|error| error.to_string())?;
+        Ok(TaskOutcome::Preview { voice_id: info.id })
+    })
+}
+
+fn play_preview(path: &Path) -> Result<(), CoreError> {
+    let (program, args): (PathBuf, Vec<&str>) = if let Ok(ffplay) = aurea_tts::find_binary("ffplay")
+    {
+        (ffplay, vec!["-nodisp", "-autoexit", "-loglevel", "quiet"])
+    } else if cfg!(target_os = "macos") {
+        (PathBuf::from("afplay"), Vec::new())
+    } else {
+        return Err(CoreError::MissingDependency(
+            "ffplay is not available; install FFmpeg to preview voices".to_owned(),
+        ));
+    };
+    let status = Command::new(&program)
+        .args(&args)
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|error| {
+            CoreError::MissingDependency(format!(
+                "cannot play the preview with {}: {error}",
+                program.display()
+            ))
+        })?;
+    if !status.success() {
+        return Err(CoreError::Audio(format!(
+            "{} could not play the preview",
+            program.display()
+        )));
+    }
+    Ok(())
 }
 
 pub fn start_piper_install(workspace: Workspace, force: bool) -> TaskHandle {

@@ -227,3 +227,100 @@ fn fetches_the_public_catalog_when_enabled() {
     let catalog = VoiceCatalog::fetch().unwrap();
     assert!(catalog.get("es_ES-sharvard-medium").is_some());
 }
+
+fn language_catalog() -> VoiceCatalog {
+    let json = r#"{
+        "es_ES-test-medium": {
+            "key": "es_ES-test-medium", "name": "test", "quality": "medium", "num_speakers": 1,
+            "language": {"code": "es_ES", "family": "es", "region": "ES", "name_native": "Español", "name_english": "Spanish"},
+            "files": {"es/es_ES/test/medium/x.onnx": {"size_bytes": 10, "md5_digest": "aa"},
+                      "es/es_ES/test/medium/x.onnx.json": {"size_bytes": 5, "md5_digest": "bb"}}
+        },
+        "es_MX-other-high": {
+            "key": "es_MX-other-high", "name": "other", "quality": "high", "num_speakers": 1,
+            "language": {"code": "es_MX", "family": "es", "region": "MX", "name_native": "Español", "name_english": "Spanish"},
+            "files": {"es/es_MX/other/high/x.onnx": {"size_bytes": 10, "md5_digest": "aa"},
+                      "es/es_MX/other/high/x.onnx.json": {"size_bytes": 5, "md5_digest": "bb"}}
+        },
+        "en_US-amy-low": {
+            "key": "en_US-amy-low", "name": "amy", "quality": "low", "num_speakers": 1,
+            "language": {"code": "en_US", "family": "en", "region": "US", "name_native": "English", "name_english": "English"},
+            "files": {"en/en_US/amy/low/x.onnx": {"size_bytes": 20, "md5_digest": "cc"},
+                      "en/en_US/amy/low/x.onnx.json": {"size_bytes": 4, "md5_digest": "dd"}}
+        },
+        "fr_FR-upmc-medium": {
+            "key": "fr_FR-upmc-medium", "name": "upmc", "quality": "medium", "num_speakers": 1,
+            "language": {"code": "fr_FR", "family": "fr", "region": "FR", "name_native": "Français", "name_english": "French"},
+            "files": {"fr/fr_FR/upmc/medium/x.onnx": {"size_bytes": 30, "md5_digest": "ee"},
+                      "fr/fr_FR/upmc/medium/x.onnx.json": {"size_bytes": 4, "md5_digest": "ff"}}
+        }
+    }"#;
+    VoiceCatalog::parse(json).unwrap()
+}
+
+#[test]
+fn lists_distinct_language_families_sorted_by_name() {
+    let catalog = language_catalog();
+    assert_eq!(
+        catalog.languages(),
+        vec![
+            ("en".to_owned(), "English".to_owned()),
+            ("fr".to_owned(), "French".to_owned()),
+            ("es".to_owned(), "Spanish".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn filters_the_catalog_by_language_family_or_code() {
+    let catalog = language_catalog();
+    let spanish = catalog.search_filtered("", Some("es"));
+    assert_eq!(spanish.len(), 2);
+    assert!(spanish
+        .iter()
+        .all(|entry| entry.language.family_key() == "es"));
+
+    let exact = catalog.search_filtered("", Some("es_MX"));
+    assert_eq!(exact.len(), 1);
+    assert_eq!(exact[0].key, "es_MX-other-high");
+
+    let combined = catalog.search_filtered("medium", Some("en"));
+    assert!(combined.is_empty());
+    let english = catalog.search_filtered("amy", Some("en"));
+    assert_eq!(english.len(), 1);
+    assert_eq!(english[0].key, "en_US-amy-low");
+
+    assert_eq!(catalog.search_filtered("", Some("all")).len(), 4);
+    assert_eq!(catalog.search_filtered("", None).len(), 4);
+}
+
+#[test]
+fn preview_phrase_matches_the_language_family() {
+    let spanish = CatalogLanguage {
+        code: "es_MX".to_owned(),
+        family: "es".to_owned(),
+        region: "MX".to_owned(),
+        name_native: String::new(),
+        name_english: "Spanish".to_owned(),
+    };
+    assert!(preview_phrase(&spanish).starts_with("Hola"));
+    let english = CatalogLanguage {
+        code: "en_US".to_owned(),
+        family: String::new(),
+        region: "US".to_owned(),
+        name_native: String::new(),
+        name_english: String::new(),
+    };
+    assert!(preview_phrase(&english).starts_with("Hello"));
+    let unknown = CatalogLanguage {
+        code: "xx".to_owned(),
+        family: "xx".to_owned(),
+        region: String::new(),
+        name_native: String::new(),
+        name_english: String::new(),
+    };
+    assert_eq!(
+        preview_phrase(&unknown),
+        "Hello, this is a preview of my voice."
+    );
+}
